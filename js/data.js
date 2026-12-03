@@ -647,7 +647,8 @@ const sleepData = [
   {date:"2026-11-27",perf:9,hours:2.54,bedtime:"2:53 PM",bedtime_hour:14.88,deep:1.27,rem:0.27,light:1,efficiency:86,resp:18.4},
   {date:"2026-11-29",perf:70,hours:9.44,bedtime:"6:00 AM",bedtime_hour:6,deep:0.98,rem:1.29,light:7.17,efficiency:82,resp:17.3},
   {date:"2026-11-30",perf:1,hours:2.41,bedtime:"2:28 AM",bedtime_hour:2.47,deep:0.41,rem:0.21,light:1.79,efficiency:49,resp:17.1},
-  {date:"2026-12-01",perf:2,hours:3.27,bedtime:"2:18 AM",bedtime_hour:2.3,deep:0.74,rem:0.53,light:2,efficiency:53,resp:17.4}
+  {date:"2026-12-01",perf:2,hours:3.27,bedtime:"2:18 AM",bedtime_hour:2.3,deep:0.74,rem:0.53,light:2,efficiency:53,resp:17.4},
+  {date:"2026-12-02",perf:72,hours:6.54,bedtime:"12:47 AM",bedtime_hour:0.78,deep:1.53,rem:1.42,light:3.59,efficiency:98,resp:18}
 ];
 
 const stepsData = [
@@ -1284,7 +1285,8 @@ const recoveryData = [
   {date:"2026-11-27",recovery:35,hrv:43.1,rhr:67,spo2:95.9},
   {date:"2026-11-29",recovery:71,hrv:57.9,rhr:56,spo2:96.4},
   {date:"2026-11-30",recovery:21,hrv:62.3,rhr:57,spo2:null},
-  {date:"2026-12-01",recovery:17,hrv:50,rhr:58,spo2:null}
+  {date:"2026-12-01",recovery:17,hrv:50,rhr:58,spo2:null},
+  {date:"2026-12-02",recovery:43,hrv:42.4,rhr:61,spo2:97.6}
 ];
 
 const vacationDates = ["2026-04-30", "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05", "2026-05-06", "2026-05-07", "2026-05-08", "2026-05-09", "2026-05-10", "2026-05-11", "2026-05-12", "2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16", "2026-07-03", "2026-07-04", "2026-07-05", "2026-07-06", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"];
