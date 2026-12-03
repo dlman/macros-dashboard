@@ -209,6 +209,21 @@ test('future target retains the existing full-creatine assumption without changi
   near(result.future, 15);
 });
 
+test('creatine pause and restart change modeled water without resetting it to zero', () => {
+  const result = run(`({
+    full: creatineScaleAdjustmentForDate('2026-11-13'),
+    paused: creatineScaleAdjustmentForDate('2026-11-28'),
+    restarted: creatineScaleAdjustmentForDate('2026-11-29'),
+    current: creatineScaleAdjustmentForDate('2026-12-01'),
+    reloaded: creatineScaleAdjustmentForDate('2026-12-19')
+  })`);
+  near(result.full, 1.8);
+  assert.ok(result.paused > 0 && result.paused < result.full);
+  assert.ok(result.restarted > result.paused);
+  assert.ok(result.current > result.restarted);
+  near(result.reloaded, 1.8);
+});
+
 test('invalid targets and missing current state return unavailable targets', () => {
   const results = run(`[null, NaN, Infinity, -1, 0, 100, 101].map(target =>
     bodyFatTargetWeightsFromCurrent(estimateBodyCompAtWeight(154), target)).concat([
@@ -280,12 +295,21 @@ test('milestones, scenario goals and year-end runway use the same target model f
     const anchor = bodyCompWeightAnchor(baseline);
     const expected = bodyFatTargetWeightsFromCurrent(
       estimateBodyCompAtWeight(anchor.weight, baseline, anchor.date), 15, baseline);
-    return { projection, scenario, runway, expected };
+    const fedAnchor = projection.anchorDate >= '2026-09-23';
+    const projectionState = scenarioProjectedBodyComp(projection.targetWeight, days, projection.projectedDate);
+    const scenarioWeight = fedAnchor ? scenario.fedTargetWeight : scenario.cutTargetWeight;
+    const scenarioState = scenarioProjectedBodyComp(scenarioWeight, days, scenario.projectedDate);
+    return {
+      projection, scenario, runway, expected,
+      projectionBf: fedAnchor ? projectionState.fedState.bodyFatPct : projectionState.cutState.bodyFatPct,
+      scenarioBf: fedAnchor ? scenarioState.fedState.bodyFatPct : scenarioState.cutState.bodyFatPct
+    };
   })`);
-  for (const { projection, scenario, runway, expected } of cases) {
+  for (const { projection, scenario, runway, expected, projectionBf, scenarioBf } of cases) {
     assert.ok(projection && scenario && runway);
     const fedAnchor = projection.anchorDate >= '2026-09-23';
-    near(projection.targetWeight, fedAnchor ? scenario.fedTargetWeight : scenario.cutTargetWeight);
+    near(projectionBf, 15);
+    near(scenarioBf, 15);
     near(runway.targetWeight, Number((fedAnchor ? expected.fedStateTarget : expected.cutStateTarget).toFixed(1)));
     near(runway.targetCutWeight, Number(expected.cutStateTarget.toFixed(1)));
     near(runway.targetFedWeight, Number(expected.fedStateTarget.toFixed(1)));

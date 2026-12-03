@@ -1774,7 +1774,7 @@ allCharts.weightChart = new Chart(document.getElementById('weightChart'), {
         { text: '-- Glyco-adj (vs Jan 6)', fillStyle:'rgba(192,132,252,0.75)', strokeStyle:'transparent', fontColor:'#94a3b8' },
         { text: '▲ Drink day', fillStyle:EVENT_COLORS.drink, strokeStyle:'transparent', fontColor:'#94a3b8' },
         { text: '■ Lift day', fillStyle:EVENT_COLORS.lift, strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '-- Creatine start', fillStyle:EVENT_COLORS.supplement, strokeStyle:'transparent', fontColor:'#94a3b8' },
+        { text: '-- Creatine event', fillStyle:EVENT_COLORS.supplement, strokeStyle:'transparent', fontColor:'#94a3b8' },
       ], color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } },
       tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
         label: ctx => {
@@ -3497,7 +3497,7 @@ function runScenarioPlanner() {
     : scenarioTdee.source === 'bayesian'
       ? 'the full-range Bayesian maintenance posterior'
       : 'the selected-range trend and logged intake';
-  const creatineAssumption = `Creatine is modeled from ${CREATINE_START_DATE} as roughly ${creatineWaterRangeLabel(CREATINE_FULL_WATER_LBS)} of non-fat water over ${CREATINE_RAMP_DAYS} days; calculations use the ${weightLabel(CREATINE_FULL_WATER_LBS, 1)} midpoint, subtract it from tissue trend, and add it back to lean/water scale weight.`;
+  const creatineAssumption = `Creatine is modeled as roughly ${creatineWaterRangeLabel(CREATINE_FULL_WATER_LBS)} of non-fat water at full saturation. The model includes the ${formatShortDate(CREATINE_PAUSE_DATE)} pause, a ${CREATINE_WASHOUT_DAYS}-day washout assumption, and reloading from the retained level beginning ${formatShortDate(CREATINE_RESTART_DATE)} over ${CREATINE_RAMP_DAYS} days; calculations subtract the modeled amount from tissue trend and add it back to lean/water scale weight.`;
   document.getElementById('scenarioAssumptions').textContent = scenarioPlannerMode === 'goal'
     ? `Assumptions: working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}, time-to-goal uses the effective deficit from this setup, target BF is solved from the Apr 8 DXA cut-state anchor with the Jan 6 DXA as the fuller fed-state bracket, and the chart auto-extends far enough to show the goal path. ${creatineAssumption} Current Setup uses your last 7 ${recentWindow.source === 'non_vacation' ? 'non-vacation' : 'range'} days.${scenarioBaselineExclusions ? ` Vacation / diet-break tags stay visible in the selected range, but baseline-cut cross-checks exclude ${scenarioBaselineExclusions.text}.` : ''}`
     : `Assumptions: working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}, forecast starts from the latest weigh-in inside the selected range, Current Setup uses your last 7 ${recentWindow.source === 'non_vacation' ? 'non-vacation' : 'range'} days, cut-state body fat uses the Apr 8 DXA anchor, fed-state comparable output uses the fuller Jan 6 DXA bracket, and the dashed line shows a scenario-sensitive rebound path toward that fuller state. ${creatineAssumption}${scenarioBaselineExclusions ? ` Vacation / diet-break tags stay visible in the selected range, but baseline-cut cross-checks exclude ${scenarioBaselineExclusions.text}.` : ''}`;

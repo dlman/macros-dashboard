@@ -150,6 +150,19 @@ const vacationDates = [];
         self.assertGreater(result['SE_TDEE'], 0)
         self.assertEqual(result['loggingSigma'], 150.0)
 
+    def test_creatine_pause_washes_out_partially_and_restart_reloads(self):
+        full = creatine_water_adjustment('2026-11-13')
+        paused = creatine_water_adjustment('2026-11-28')
+        restarted = creatine_water_adjustment('2026-11-29')
+        later = creatine_water_adjustment('2026-12-01')
+        reloaded = creatine_water_adjustment('2026-12-19')
+        self.assertAlmostEqual(full, 1.8)
+        self.assertGreater(paused, 0)
+        self.assertLess(paused, full)
+        self.assertGreater(restarted, paused)
+        self.assertGreater(later, restarted)
+        self.assertAlmostEqual(reloaded, 1.8)
+
     def test_current_tdee_is_partially_pooled_and_weight_adjusted(self):
         days = [
             {'date': f'2026-01-{day:02d}', 'weight': 170 - day * 0.2}

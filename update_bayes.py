@@ -506,8 +506,11 @@ def fit_scale_state_model(days, steps_map, excluded_dates, tdee_est):
 DIET_BREAK_START  = '2026-02-27'
 DIET_BREAK_END    = '2026-03-07'
 CREATINE_START_DATE = '2026-07-02'
+CREATINE_PAUSE_DATE = '2026-11-14'
+CREATINE_RESTART_DATE = '2026-11-29'
 CREATINE_FULL_WATER_LBS = 1.8
 CREATINE_RAMP_DAYS = 21
+CREATINE_WASHOUT_DAYS = 35
 MAX_UNLOGGED_DAYS = 2
 BOOTSTRAP_BLOCK_OBS = 7
 BOOTSTRAP_SAMPLES = 600
@@ -522,12 +525,29 @@ def days_between(start_date, end_date):
 
 
 def creatine_water_adjustment(date_str):
-    """Mirror the client-side 21-day creatine scale-water ramp."""
+    """Mirror the client-side creatine loading, pause, washout, and restart model."""
     if not date_str or date_str < CREATINE_START_DATE:
         return 0.0
-    days_since_start = days_between(CREATINE_START_DATE, date_str)
-    progress = min(1.0, max(0.0, (days_since_start + 1) / CREATINE_RAMP_DAYS))
-    return CREATINE_FULL_WATER_LBS * progress
+
+    def initial_adjustment(target_date):
+        days_since_start = days_between(CREATINE_START_DATE, target_date)
+        progress = min(1.0, max(0.0, (days_since_start + 1) / CREATINE_RAMP_DAYS))
+        return CREATINE_FULL_WATER_LBS * progress
+
+    def paused_adjustment(target_date):
+        if target_date < CREATINE_PAUSE_DATE:
+            return initial_adjustment(target_date)
+        days_since_pause = days_between(CREATINE_PAUSE_DATE, target_date)
+        remaining = 1.0 - min(1.0, max(0.0, days_since_pause / CREATINE_WASHOUT_DAYS))
+        return CREATINE_FULL_WATER_LBS * remaining
+
+    if date_str < CREATINE_RESTART_DATE:
+        return paused_adjustment(date_str)
+
+    retained_at_restart = paused_adjustment(previous_date(CREATINE_RESTART_DATE))
+    days_since_restart = days_between(CREATINE_RESTART_DATE, date_str)
+    reload_progress = min(1.0, max(0.0, (days_since_restart + 1) / CREATINE_RAMP_DAYS))
+    return retained_at_restart + (CREATINE_FULL_WATER_LBS - retained_at_restart) * reload_progress
 
 
 def model_weight(day):
@@ -886,7 +906,10 @@ def bayesian_tdee_profile(days, steps_map, end_date=None, prior_mean=2500.0, pri
         'bootstrapSamples': bootstrap_samples,
         'creatineAdjusted': True,
         'creatineStart': CREATINE_START_DATE,
+        'creatinePause': CREATINE_PAUSE_DATE,
+        'creatineRestart': CREATINE_RESTART_DATE,
         'creatineFullWaterLbs': CREATINE_FULL_WATER_LBS,
+        'creatineWashoutDays': CREATINE_WASHOUT_DAYS,
         'windowStart': used_weight_days[0]['date'],
         'windowEnd': used_weight_days[-1]['date'],
         'spanDays': sum(segment_spans),

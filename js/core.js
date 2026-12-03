@@ -18,13 +18,18 @@ const MONTH_STYLES = {
 };
 const EVENT_COLORS = { normal: '#f59e0b', drink: '#ef4444', lift: '#06b6d4', supplement: '#a3e635' };
 const supplementEvents = [
-  { date: '2026-07-02', label: 'Creatine start', type: 'creatine' }
+  { date: '2026-07-02', label: 'Creatine start', type: 'creatine' },
+  { date: '2026-11-14', label: 'Creatine paused', type: 'creatine_pause' },
+  { date: '2026-11-29', label: 'Creatine restarted', type: 'creatine_restart' }
 ];
 const CREATINE_START_DATE = supplementEvents.find(event => event.type === 'creatine')?.date || '2026-07-02';
+const CREATINE_PAUSE_DATE = supplementEvents.find(event => event.type === 'creatine_pause')?.date || null;
+const CREATINE_RESTART_DATE = supplementEvents.find(event => event.type === 'creatine_restart')?.date || null;
 const CREATINE_FULL_WATER_LBS = 1.8;
 const CREATINE_WATER_RANGE_LOW_LBS = 1.5;
 const CREATINE_WATER_RANGE_HIGH_LBS = 2.5;
 const CREATINE_RAMP_DAYS = 21;
+const CREATINE_WASHOUT_DAYS = 35;
 const GRID = () => ({ color: getComputedStyle(document.documentElement).getPropertyValue('--grid-color').trim() || 'rgba(255,255,255,0.05)' });
 const TICK = () => ({ color: getComputedStyle(document.documentElement).getPropertyValue('--tick-color').trim() || '#64748b', font: { size: 11 } });
 
@@ -256,14 +261,34 @@ function daysBetweenDates(startDate, endDate) {
 }
 
 function creatineScaleRampProgressForDate(dateStr) {
+  return CREATINE_FULL_WATER_LBS > 0
+    ? clamp01(creatineScaleAdjustmentForDate(dateStr) / CREATINE_FULL_WATER_LBS)
+    : 0;
+}
+
+function initialCreatineScaleAdjustment(dateStr) {
   if (!dateStr || dateStr < CREATINE_START_DATE) return 0;
   const daysSinceStart = daysBetweenDates(CREATINE_START_DATE, dateStr);
   if (daysSinceStart == null || daysSinceStart < 0) return 0;
-  return clamp01((daysSinceStart + 1) / CREATINE_RAMP_DAYS);
+  return CREATINE_FULL_WATER_LBS * clamp01((daysSinceStart + 1) / CREATINE_RAMP_DAYS);
+}
+
+function pausedCreatineScaleAdjustment(dateStr) {
+  if (!CREATINE_PAUSE_DATE || dateStr < CREATINE_PAUSE_DATE) return initialCreatineScaleAdjustment(dateStr);
+  const daysSincePause = daysBetweenDates(CREATINE_PAUSE_DATE, dateStr);
+  if (daysSincePause == null || daysSincePause < 0) return initialCreatineScaleAdjustment(dateStr);
+  return CREATINE_FULL_WATER_LBS * (1 - clamp01(daysSincePause / CREATINE_WASHOUT_DAYS));
 }
 
 function creatineScaleAdjustmentForDate(dateStr) {
-  return +(CREATINE_FULL_WATER_LBS * creatineScaleRampProgressForDate(dateStr)).toFixed(2);
+  if (!dateStr || dateStr < CREATINE_START_DATE) return 0;
+  if (!CREATINE_RESTART_DATE || dateStr < CREATINE_RESTART_DATE) {
+    return +pausedCreatineScaleAdjustment(dateStr).toFixed(2);
+  }
+  const retainedAtRestart = pausedCreatineScaleAdjustment(prevDay(CREATINE_RESTART_DATE));
+  const daysSinceRestart = daysBetweenDates(CREATINE_RESTART_DATE, dateStr);
+  const reloadProgress = clamp01((daysSinceRestart + 1) / CREATINE_RAMP_DAYS);
+  return +(retainedAtRestart + (CREATINE_FULL_WATER_LBS - retainedAtRestart) * reloadProgress).toFixed(2);
 }
 
 function creatineScaleAdjustmentRangeForDate(dateStr) {
