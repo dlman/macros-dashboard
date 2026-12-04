@@ -224,6 +224,31 @@ const rangeHighlightPlugin = {
 
     const { ctx } = chart;
     ctx.save();
+    const labels = [];
+    const labelRows = [];
+    const labelPadding = 6;
+    const labelLeft = chartArea.left + labelPadding;
+    const labelRight = chartArea.right - labelPadding;
+    const labelWidth = labelRight - labelLeft;
+    const drawLabel = (label, x, color, firstRow, centered = false) => {
+      if (!label || labelWidth <= 0) return;
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+      const width = Math.min(ctx.measureText(label).width, labelWidth);
+      const preferred = centered ? x - width / 2
+        : x + labelPadding + width <= labelRight ? x + labelPadding : x - labelPadding - width;
+      const left = Math.max(labelLeft, Math.min(preferred, labelRight - width));
+      const right = left + width;
+      // Keep nearby labels legible without moving their date markers.
+      let row = firstRow;
+      while (labelRows[row]?.some(label => left < label.right + labelPadding && right + labelPadding > label.left)) row++;
+      const top = chartArea.top + 7 + row * 17;
+      if (top + 11 > chartArea.bottom) return;
+      (labelRows[row] ??= []).push({ left, right });
+      ctx.fillStyle = color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(label, left, top, labelWidth);
+    };
     for (const range of ranges) {
       const startDay = dayNumber(range.start);
       const endDay = dayNumber(range.end);
@@ -261,14 +286,7 @@ const rangeHighlightPlugin = {
       ctx.lineTo(bandRight, chartArea.bottom);
       ctx.stroke();
 
-      if (range.label) {
-        const labelX = Math.max(chartArea.left + 6, Math.min((bandLeft + bandRight) / 2, chartArea.right - 6));
-        ctx.fillStyle = range.labelColor || 'rgba(255,232,166,0.98)';
-        ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.fillText(range.label, labelX, barTop + 3);
-      }
+      labels.push([range.label, (bandLeft + bandRight) / 2, range.labelColor || 'rgba(255,232,166,0.98)', 0, true]);
     }
     if (markers.length) {
       for (const marker of markers) {
@@ -285,17 +303,10 @@ const rangeHighlightPlugin = {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        if (marker.label) {
-          const label = marker.label;
-          const labelX = Math.max(chartArea.left + 6, Math.min(x + 6, chartArea.right - 6));
-          ctx.fillStyle = marker.labelColor || lineColor;
-          ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
-          ctx.textAlign = labelX > chartArea.right - 60 ? 'right' : 'left';
-          ctx.textBaseline = 'top';
-          ctx.fillText(label, labelX, chartArea.top + 24);
-        }
+        labels.push([marker.label, x, marker.labelColor || lineColor, 1]);
       }
     }
+    labels.forEach(args => drawLabel(...args));
     ctx.restore();
   }
 };

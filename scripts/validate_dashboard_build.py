@@ -100,6 +100,7 @@ def main() -> None:
     run_check([sys.executable, str(ROOT / "scripts" / "test_sync_whoop.py")], "WHOOP token persistence retry tests")
     run_check([sys.executable, str(ROOT / "scripts" / "test_asset_versions.py")], "Local asset versioning tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_year_rollover.cjs")], "Year rollover browser tests")
+    run_check(["node", "--test", str(ROOT / "scripts" / "test_chart_annotations.cjs")], "Chart annotation layout tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_weekly_planning.cjs")], "Weekly planning and progress-change tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_body_composition.cjs")], "Body composition consistency tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_scenario_energy.cjs")], "Scenario energy accounting tests")

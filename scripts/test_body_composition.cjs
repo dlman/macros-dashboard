@@ -294,15 +294,17 @@ test('milestones, scenario goals and year-end runway use the same target model f
     const runway = yearEndBodyFatRunway(days, 15);
     const anchor = bodyCompWeightAnchor(baseline);
     const expected = bodyFatTargetWeightsFromCurrent(
-      estimateBodyCompAtWeight(anchor.weight, baseline, anchor.date), 15, baseline);
+      estimateBodyCompAtWeight(anchor.weight, baseline, anchor.date), 15, baseline, runway.deadline);
     const fedAnchor = projection.anchorDate >= '2026-09-23';
-    const projectionState = scenarioProjectedBodyComp(projection.targetWeight, days, projection.projectedDate);
+    const loadedDate = addDaysToDate(CREATINE_RESTART_DATE, CREATINE_RAMP_DAYS - 1);
+    // Targets are already in the DXA anchor's state, not raw scale readings.
+    const targetBf = (weight, date) => estimateBodyCompAtWeight(
+      weight, days, date || loadedDate, bodyCompAnchorForDate(projection.anchorDate)).bodyFatPct;
     const scenarioWeight = fedAnchor ? scenario.fedTargetWeight : scenario.cutTargetWeight;
-    const scenarioState = scenarioProjectedBodyComp(scenarioWeight, days, scenario.projectedDate);
     return {
       projection, scenario, runway, expected,
-      projectionBf: fedAnchor ? projectionState.fedState.bodyFatPct : projectionState.cutState.bodyFatPct,
-      scenarioBf: fedAnchor ? scenarioState.fedState.bodyFatPct : scenarioState.cutState.bodyFatPct
+      projectionBf: targetBf(projection.targetWeight, projection.projectedDate),
+      scenarioBf: targetBf(scenarioWeight, scenario.projectedDate)
     };
   })`);
   for (const { projection, scenario, runway, expected, projectionBf, scenarioBf } of cases) {
