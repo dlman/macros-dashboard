@@ -1318,28 +1318,31 @@ const DXA_PREV_FAT_MASS = DXA_SCAN_PREV.totalMass * (DXA_SCAN_PREV.bodyFatPct / 
 const DXA_PREV_BONE_MASS = Math.max(DXA_SCAN_PREV.totalMass - DXA_SCAN_PREV.leanMass - DXA_PREV_FAT_MASS, 0);
 const DXA_PREV_FAT_FREE_MASS = DXA_SCAN_PREV.leanMass + DXA_PREV_BONE_MASS;
 
-const DXA_SCAN_LATEST_SCALE_WEIGHT = 155.5;
-const DXA_SCAN_LATEST_BODY_FAT_PCT = 18.6;
-const DXA_SCAN_LATEST_BONE_MASS = 6.1;
-const DXA_SCAN_LATEST_FAT_MASS = DXA_SCAN_LATEST_SCALE_WEIGHT * (DXA_SCAN_LATEST_BODY_FAT_PCT / 100);
-const DXA_SCAN_LATEST = {
-  date: '2026-09-23', totalMass: DXA_SCAN_LATEST_SCALE_WEIGHT, bodyFatPct: DXA_SCAN_LATEST_BODY_FAT_PCT,
-  fatMass: DXA_SCAN_LATEST_FAT_MASS,
-  leanMass: DXA_SCAN_LATEST_SCALE_WEIGHT - DXA_SCAN_LATEST_FAT_MASS - DXA_SCAN_LATEST_BONE_MASS,
-  boneMass: DXA_SCAN_LATEST_BONE_MASS,
+const DXA_SCAN_SEPTEMBER = {
+  date: '2026-09-23', totalMass: 155.5, bodyFatPct: 18.6,
+  fatMass: 155.5 * 0.186, leanMass: 155.5 * (1 - 0.186) - 6.1, boneMass: 6.1,
   reportedTotalMass: 156.3, reportedFatMass: 29.0, reportedLeanMass: 121.2, reportedBoneMass: 6.1,
   visceralFat: 0.67, almi: 8.8, ffmi: 19.3, androidGynoidRatio: 1.11,
   tScore: 0.3, zScore: 0.6, state: 'fed', fedStateDelta: 1.3,
   prepBasis: 'Maintenance/surplus intake before the scan; the logged scale weight was 1.3 lbs above the preceding 7-day average. The 156.3-lb scanner mass is retained only as report provenance because clothing was included.',
   source: 'DexaFit report, September 23, 2026'
 };
-// The latest scan showed preserved measured fat-free mass across the prior cut.
-// Keep a small allowance for future lean loss instead of the older generic 16-24% split.
+const DXA_SCAN_LATEST = {
+  date: '2026-12-05', totalMass: 147.7, bodyFatPct: 18.0,
+  fatMass: 147.7 * 0.18, leanMass: 147.7 * (1 - 0.18) - 6.0, boneMass: 6.0,
+  reportedTotalMass: 148.6, reportedFatMass: 27, reportedLeanMass: 115.8, reportedBoneMass: 6.0,
+  visceralFat: 0.69, almi: 8.1, ffmi: 18.5, androidGynoidRatio: 0.85,
+  tScore: 0.3, zScore: 0.8, state: 'scan',
+  context: 'Post-vacation; about 1.5 weeks of illness and recently restarted creatine (Nov 29).',
+  source: 'DexaFit report, December 5, 2026'
+};
+// Retain the previous projection assumption; the December scan does not isolate muscle change.
 const LATEST_DXA_CUT_FAT_FREE_SHARE = 0.05;
 const DXA_MODEL_BASELINE = { ...DXA_SCAN, fatMass: DXA_FAT_MASS, boneMass: DXA_BONE_MASS };
 const DXA_SCANS = [
   { ...DXA_SCAN_PREV, fatMass: 43.6, boneMass: 6.1, visceralFat: 2.39 },
   { ...DXA_SCAN, fatMass: 34.0, boneMass: 6.0, visceralFat: 1.31 },
+  DXA_SCAN_SEPTEMBER,
   DXA_SCAN_LATEST
 ];
 
@@ -1358,41 +1361,44 @@ function activeScaleStateGap() {
   const state = empiricalScaleState();
   return state?.usableForBodyComp && Number.isFinite(state.bodyCompGap)
     ? Math.max(0, state.bodyCompGap)
-    : DXA_SCAN_LATEST.fedStateDelta;
+    : DXA_SCAN_SEPTEMBER.fedStateDelta;
 }
 
 function bodyCompAnchorForDate(date) {
-  return date >= DXA_SCAN_LATEST.date ? DXA_SCAN_LATEST : DXA_MODEL_BASELINE;
+  if (date >= DXA_SCAN_LATEST.date) return DXA_SCAN_LATEST;
+  return date >= DXA_SCAN_SEPTEMBER.date ? DXA_SCAN_SEPTEMBER : DXA_MODEL_BASELINE;
 }
 
 function currentBodyCompScan(days) {
-  const last = [...days].reverse().find(day => day.weight);
-  const latestCompleted = [...allDays].reverse().find(day => day.weight && day.date <= YESTERDAY_ISO);
-  // A same-day scan supersedes the rolling estimate without fabricating a log day.
-  const scanMatchesRangeEnd = last?.date === DXA_SCAN_LATEST.date;
-  const scanFollowsCurrentData = last && latestCompleted && last.date === latestCompleted.date
-    && DXA_SCAN_LATEST.date > last.date;
-  return (scanMatchesRangeEnd || scanFollowsCurrentData) && DXA_SCAN_LATEST.date <= YESTERDAY_ISO
-    ? DXA_SCAN_LATEST : null;
+  const end = days.at(-1)?.date;
+  if (!end) return null;
+  const today = localDateISO();
+  const lastWeightDate = days.findLast(day => day.weight)?.date || '';
+  const latestCompletedDate = allDays.findLast(day => day.date <= YESTERDAY_ISO)?.date;
+  const scanLimit = end === latestCompletedDate ? today : end < today ? end : today;
+  // Measured scans can appear today even when today's incomplete macros are excluded.
+  return [DXA_SCAN_LATEST, DXA_SCAN_SEPTEMBER].find(scan =>
+    scan.date <= scanLimit && scan.date >= lastWeightDate && scan.date >= days[0].date) || null;
 }
 
 function bodyCompFedDelta(anchor) {
-  return anchor.date >= DXA_SCAN_LATEST.date
+  if (anchor.state === 'scan') return 0;
+  return bodyCompAnchorIsFed(anchor)
     ? activeScaleStateGap()
     : Math.max(0, DXA_PREV_FAT_FREE_MASS - DXA_FAT_FREE_MASS);
 }
 
 function bodyCompAnchorIsFed(anchor) {
-  return !!anchor && anchor.date >= DXA_SCAN_LATEST.date && anchor.state === 'fed';
+  return anchor?.state === 'fed';
 }
 
 function bodyCompStateLabel(date, state = null) {
-  if (date >= DXA_SCAN_LATEST.date) return `${state || 'fed'}-state`;
-  return `${state || 'cut'}-state`;
+  const anchor = bodyCompAnchorForDate(date);
+  return `${anchor.state === 'scan' ? 'scan' : state || anchor.state || 'cut'}-state`;
 }
 
 function bodyCompCreatineNote(point) {
-  if (point.anchorDate >= DXA_SCAN_LATEST.date) return `Creatine already included in ${formatShortDate(point.anchorDate)} DXA; only changes from the scan-date water assumption are applied.`;
+  if (point.anchorDate >= DXA_SCAN_SEPTEMBER.date) return `Only changes from the ${formatShortDate(point.anchorDate)} DXA's modeled creatine water are applied.`;
   return point.creatineWater ? `Creatine water adjustment: ~${creatineWaterRangeLabel(point.creatineWater)} lean/water modeled (midpoint ${weightLabel(point.creatineWater, 1)}), excluded from fat trend` : '';
 }
 
@@ -1451,7 +1457,7 @@ function bodyCompModelShares(days = allDays) {
 
 function bodyCompModelSharesForAnchor(days = allDays, anchor = DXA_MODEL_BASELINE) {
   const shares = bodyCompModelShares(days);
-  return bodyCompAnchorIsFed(anchor)
+  return anchor.date >= DXA_SCAN_SEPTEMBER.date
     ? { ...shares, cutFatFreeShare: LATEST_DXA_CUT_FAT_FREE_SHARE }
     : shares;
 }
@@ -1577,9 +1583,11 @@ function glycogenComparableDelta(dateStr) {
 
 function applyBodyCompState(point, state = 'cut') {
   if (point?.measured) return { ...point, displayState: 'scan', stateDelta: 0, comparableWeight: point.weight };
-  if (point?.anchorDate >= DXA_SCAN_LATEST.date) {
+  const anchor = bodyCompAnchorForDate(point?.anchorDate);
+  if (anchor.state === 'scan') return { ...point, displayState: 'scan', stateDelta: 0, comparableWeight: point.weight };
+  if (bodyCompAnchorIsFed(anchor)) {
     if (state === 'fed') return { ...point, displayState: 'fed', stateDelta: 0, comparableWeight: point.weight };
-    return applyBodyCompStateDelta(point, -bodyCompFedDelta(DXA_SCAN_LATEST), 'cut');
+    return applyBodyCompStateDelta(point, -bodyCompFedDelta(anchor), 'cut');
   }
   if (!point || state !== 'fed') return { ...point, displayState: 'cut', stateDelta: 0, comparableWeight: point?.weight ?? null };
   const stateDelta = glycogenComparableDelta(point.date);
@@ -1618,15 +1626,20 @@ function applyBodyCompStateDelta(point, stateDelta = 0, displayState = 'fed') {
 
 // Historical estimates retain their earlier anchor; scan measurements never receive water corrections.
 function bodyCompEstimate(days = allDays, state = 'cut') {
-  const weightDays = days.filter(d => d.weight);
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || '2026-01-01';
-  const rangeEnd = end === allDates.length - 1 ? YESTERDAY_ISO : allDates[end] || YESTERDAY_ISO;
-  const points = weightDays.map((d) => ({ date: d.date, ...estimateBodyCompRangeAtWeight(d.weight, days, d.date) }));
-  DXA_SCANS.filter(scan => scan.date >= rangeStart && scan.date <= rangeEnd).forEach(scan => points.push({
+  const rangeEnd = currentBodyCompScan(days)?.date === DXA_SCAN_LATEST.date
+    && DXA_SCAN_LATEST.date > (allDates[end] || YESTERDAY_ISO)
+    ? DXA_SCAN_LATEST.date : allDates[end] || YESTERDAY_ISO;
+  const scans = DXA_SCANS.filter(scan => scan.date >= rangeStart && scan.date <= rangeEnd);
+  const scanDates = new Set(scans.map(scan => scan.date));
+  const points = days.filter(day => day.weight && !scanDates.has(day.date))
+    .map(day => ({ date: day.date, ...estimateBodyCompRangeAtWeight(day.weight, days, day.date) }));
+  scans.forEach(scan => points.push({
     date: scan.date, weight: scan.totalMass, lean: scan.leanMass, fat: scan.fatMass,
     bone: scan.boneMass, bodyFatPct: scan.bodyFatPct, fatFreeMass: scan.totalMass - scan.fatMass,
     fatLow: scan.fatMass, fatHigh: scan.fatMass, leanLow: scan.leanMass, leanHigh: scan.leanMass,
+    context: scan.context,
     bodyFatPctLow: scan.bodyFatPct, bodyFatPctHigh: scan.bodyFatPct,
     confidence: { cls: 'measured', label: 'DXA measurement' }, measured: true,
     scanLabel: formatShortDate(scan.date) + ', ' + scan.date.slice(0, 4)
@@ -1775,6 +1788,10 @@ function scenarioProjectedBodyComp(weight, days = allDays, dateStr = null) {
     ? weight + delta - currentOffset
     : weight;
   const anchorState = estimateBodyCompRangeAtWeight(scanComparableWeight, days, dateStr, anchor);
+  if (anchor.state === 'scan') {
+    const scanState = { ...anchorState, displayState: 'scan', stateDelta: 0, comparableWeight: anchorState.weight };
+    return { cutState: scanState, fedState: scanState, fedDelta: 0, primaryState: 'scan' };
+  }
   const cutState = fedAnchor
     ? applyBodyCompStateDelta(anchorState, -delta, 'cut')
     : { ...anchorState, displayState: 'cut', stateDelta: 0, comparableWeight: anchorState.weight };
@@ -1935,7 +1952,7 @@ function scenarioForecastEnvelope(values, days = allDays, sleep = sleepData) {
   const currentWeight = latestWeightPoint?.weight ?? 162;
   const anchorDate = latestWeightPoint?.date || allDays[allDays.length - 1]?.date || YESTERDAY_ISO;
   const anchor = bodyCompAnchorForDate(anchorDate);
-  const primaryState = bodyCompAnchorIsFed(anchor) ? 'fed' : 'cut';
+  const primaryState = anchor.state || 'cut';
   const tdeeProfile = workingTDEEProfile(days);
   const energy = scenarioEnergyBalance(values.calories, values.drinks, days);
   const effectiveDeficitMid = energy.effectiveDeficit;
@@ -1945,7 +1962,7 @@ function scenarioForecastEnvelope(values, days = allDays, sleep = sleepData) {
   const effectiveDeficitHigh = highTdee - energy.totalDailyIntake;
   const sampleFedDelta = scenarioProjectedBodyComp(currentWeight, days, anchorDate).fedDelta;
   const scaleState = empiricalScaleState();
-  const latestScaleOffset = scaleState?.usableForBodyComp
+  const latestScaleOffset = primaryState !== 'scan' && scaleState?.usableForBodyComp
     && scaleState.current?.date === anchorDate
     && Number.isFinite(scaleState.current?.offsetAboveCut)
       ? scaleState.current.offsetAboveCut
@@ -2967,6 +2984,7 @@ function updateScenarioForecastChart(activeValues, days, sleep) {
     }, {
       label: activeSeries.envelope.comparableLabel,
       hidden: activeSeries.envelope.fedDelta === 0,
+      legendHidden: activeSeries.envelope.primaryState === 'scan',
       data: activeSeries.envelope.stateComparable.map(weight => weightValue(weight)),
       borderColor: 'rgba(45,212,191,0.95)',
       backgroundColor: 'transparent',
@@ -3712,9 +3730,26 @@ function bodyCompWeightAnchor(days) {
   if (scan) return { date: scan.date, weight: scan.totalMass, sampleSize: 1, source: 'DXA measurement' };
 
   const weightDays = days.filter(day => day.weight).sort((a, b) => a.date.localeCompare(b.date));
-  const scanDayIndex = weightDays.findIndex(day => day.date === DXA_SCAN_LATEST.date);
   const latest = weightDays[weightDays.length - 1];
-  if (scanDayIndex >= 0 && latest?.date > DXA_SCAN_LATEST.date) {
+  const modelAnchor = bodyCompAnchorForDate(latest?.date);
+  if (modelAnchor.state === 'scan' && latest.date > modelAnchor.date) {
+    // Compare averages after putting each reading on the same creatine-water basis.
+    const homeWeight = { date: modelAnchor.date, weight: modelAnchor.totalMass };
+    const before = [...allDays.filter(day => day.weight && day.date < modelAnchor.date), homeWeight].slice(-7);
+    const recent = [...before, ...weightDays.filter(day => day.date > modelAnchor.date)].slice(-7);
+    const baseline = avg(creatineAdjustedWeightDays(before), 'weight');
+    const current = avg(creatineAdjustedWeightDays(recent), 'weight');
+    return {
+      date: latest.date,
+      weight: modelAnchor.totalMass + current - baseline + creatineScaleDeltaFromAnchor(modelAnchor.date, latest.date),
+      rawWeight: avg(recent, 'weight'),
+      sampleSize: recent.length,
+      window: recent.length,
+      source: 'DXA-calibrated 7-day average'
+    };
+  }
+  const scanDayIndex = weightDays.findIndex(day => day.date === DXA_SCAN_SEPTEMBER.date);
+  if (scanDayIndex >= 0 && latest?.date > DXA_SCAN_SEPTEMBER.date) {
     const currentWindow = weightDays.slice(-7);
     const currentAverage = avg(currentWindow, 'weight');
     const scaleState = empiricalScaleState();
@@ -3740,7 +3775,7 @@ function bodyCompWeightAnchor(days) {
     if (Number.isFinite(baselineAverage) && Number.isFinite(currentAverage)) {
       return {
         date: latest.date,
-        weight: DXA_SCAN_LATEST.totalMass + (currentAverage - baselineAverage),
+        weight: DXA_SCAN_SEPTEMBER.totalMass + (currentAverage - baselineAverage),
         rawWeight: currentAverage,
         sampleSize: currentWindow.length,
         window: currentWindow.length,
@@ -3788,7 +3823,7 @@ function bodyFatTargetProjection(days, targetBfPct = 18) {
     currentWeightAnchorDate: rollingAnchor?.date || currentDate,
     currentWeightAnchorSampleSize: rollingAnchor?.sampleSize || null,
     currentGlycogenState,
-    fedStateDelta: bodyCompAnchorIsFed(bodyCompAnchorForDate(current.anchorDate))
+    fedStateDelta: current.anchorDate >= DXA_SCAN_SEPTEMBER.date
       ? bodyCompFedDelta(bodyCompAnchorForDate(current.anchorDate))
       : fedStateDelta,
     creatineWater: current.creatineWater || 0,

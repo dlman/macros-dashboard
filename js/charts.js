@@ -1037,7 +1037,10 @@ function renderForecastStrip(filteredDays, filteredSleep) {
       milestoneEl.innerHTML = '';
     } else {
       const currentBf = bfTargets[0].currentBfPct;
-      const scanAnchored = bfTargets[0].anchorDate >= DXA_SCAN_LATEST.date;
+      const anchor = bodyCompAnchorForDate(bfTargets[0].anchorDate);
+      const scanAnchored = bodyCompAnchorIsFed(anchor);
+      const scanOnly = anchor.state === 'scan';
+      const primaryLabel = scanOnly ? 'scan-state' : scanAnchored ? 'fed' : 'cut';
       const nextTarget = bfTargets.find(target => !target.alreadyThere);
       const markerPct = clamp01((18 - currentBf) / 3) * 100;
       const creatineWater = bfTargets[0].creatineWater || 0;
@@ -1056,16 +1059,16 @@ function renderForecastStrip(filteredDays, filteredSleep) {
             <div class="bf-dot"></div>
             <div class="bf-ms-label">${target.targetBfPct}%</div>
             <div class="bf-ms-time">${targetDaysLabel(target)}</div>
-            <div class="bf-ms-weight">${primaryWeight} ${scanAnchored ? 'fed' : 'cut'}</div>
-            <div class="bf-ms-fed">${comparableWeight} ${scanAnchored ? 'cut equivalent' : 'fed'}</div>
+            <div class="bf-ms-weight">${primaryWeight} ${primaryLabel}</div>
+            ${scanOnly ? '' : `<div class="bf-ms-fed">${comparableWeight} ${scanAnchored ? 'cut equivalent' : 'fed'}</div>`}
           </div>
         `;
       }).join('');
       milestoneEl.innerHTML = `
         <div class="bf-strip-copy">
           <div class="eyebrow">Body Fat Milestones</div>
-          <div class="bf-strip-current">~${currentBf.toFixed(1)}% BF</div>
-          <div class="bf-strip-sub">${nextTarget ? `Next: ${nextTarget.targetBfPct}% around ${targetWeightRangeLabel(nextTarget, scanAnchored ? 'fedLow' : 'cutLow', scanAnchored ? 'fedHigh' : 'cutHigh', scanAnchored ? nextTarget.fedStateTargetWeight : nextTarget.cutStateTargetWeight)} ${bodyCompStateLabel(bfTargets[0].anchorDate)}.` : 'All displayed milestones are inside the current estimate.'} Based on ${bfTargets[0].currentWeightAnchor || 'current trend weight'}.${scanAnchored ? ` ${formatShortDate(DXA_SCAN_LATEST.date)} is calibrated as fed-state; creatine is already included and the empirically estimated cut-state equivalent is ${weightLabel(activeScaleStateGap(), 1)} lower.` : creatineWater > 0 ? ` Scale includes ~${creatineRangeLabel} modeled creatine water; BF math uses the ${weightLabel(creatineWater, 1)} midpoint and excludes it from fat trend.` : ''}</div>
+          <div class="bf-strip-current">${bfTargets[0].currentWeightAnchor === 'DXA measurement' ? '' : '~'}${currentBf.toFixed(1)}% BF</div>
+          <div class="bf-strip-sub">${nextTarget ? `Next: ${nextTarget.targetBfPct}% around ${targetWeightRangeLabel(nextTarget, scanAnchored ? 'fedLow' : 'cutLow', scanAnchored ? 'fedHigh' : 'cutHigh', scanAnchored ? nextTarget.fedStateTargetWeight : nextTarget.cutStateTargetWeight)} ${bodyCompStateLabel(anchor.date)}.` : 'All displayed milestones are inside the current estimate.'} Based on ${bfTargets[0].currentWeightAnchor || 'current trend weight'}.${scanOnly ? ` ${formatShortDate(anchor.date)}: post-vacation and recent illness; no fed/cut conversion.` : scanAnchored ? ` ${formatShortDate(anchor.date)} is calibrated as fed-state; the modeled cut equivalent is ${weightLabel(activeScaleStateGap(), 1)} lower.` : creatineWater > 0 ? ` Scale includes ~${creatineRangeLabel} modeled creatine water; BF math uses the ${weightLabel(creatineWater, 1)} midpoint and excludes it from fat trend.` : ''}</div>
         </div>
         <div class="bf-track-wrap">
           <div class="bf-track">
@@ -3356,6 +3359,7 @@ function runScenarioPlanner() {
   const projectedStates = scenarioProjectedBodyComp(parseFloat(r.projectedWeight), rangeDays, r.projectedDate);
   const currentStates = scenarioProjectedBodyComp(r.currentWeight, rangeDays, currentScenarioDate);
   const scanState = currentStates.primaryState === 'fed';
+  const scanOnly = currentStates.primaryState === 'scan';
   const projectedComp = scanState ? projectedStates.fedState : projectedStates.cutState;
   const projectedComparable = scanState ? projectedStates.cutState : projectedStates.fedState;
   const currentComp = scanState ? currentStates.fedState : currentStates.cutState;
@@ -3374,7 +3378,9 @@ function runScenarioPlanner() {
       html += `<div>This food and alcohol setup does not project enough tissue loss to reach the goal.</div>`;
     } else {
       html += `<div><strong>${energyLabel(cal)}/day</strong> food and <strong>${drinkNights.toFixed(1)}</strong> drink nights/week points to <strong>${targetBfPct.toFixed(1)}% BF</strong> in about <strong>${goalProjection.daysToTarget} days</strong> (${goalProjection.weeksToTarget} weeks).</div>`;
-      html += scanState
+      html += scanOnly
+        ? `<div>Target: <strong>${weightLabel(goalProjection.cutTargetWeight)}</strong> in scan-state terms.</div>`
+        : scanState
         ? `<div>Target: <strong>${weightLabel(goalProjection.fedTargetWeight)}</strong> fed-state or <strong>${weightLabel(goalProjection.cutTargetWeight)}</strong> cut-state equivalent. Creatine is already included in the scan anchor.</div>`
         : `<div>Target: <strong>${weightLabel(goalProjection.cutTargetWeight)}</strong> ${stateLabel} or <strong>${weightLabel(goalProjection.fedTargetWeight)}</strong> fuller fed-state at the same BF.</div>`;
       html += `<div>Current pace under this setup is about <strong>${weightLabel(Math.abs(goalProjection.weeklyPace), 2)}/week</strong> with an effective ${goalProjection.effectiveDeficit >= 0 ? '+' : ''}<strong>${energyLabel(goalProjection.effectiveDeficit)}/day</strong>.</div>`;
@@ -3384,7 +3390,7 @@ function runScenarioPlanner() {
     html += `<div><strong>${energyLabel(cal)}/day</strong> for <strong>${weeks} week${weeks === 1 ? '' : 's'}</strong> · maintenance <strong>${energyLabel(r.tdee)}</strong> · effective ${r.effectiveDeficit >= 0 ? '+' : ''}<strong>${energyLabel(r.effectiveDeficit)}/day</strong>.</div>`;
     html += `<div>${stateLabel}: <strong>${weightLabel(parseFloat(r.projectedWeight))}</strong> (${dir} <strong>${weightLabel(Math.abs(tissueChange), 1)}</strong> tissue pace${r.creatineScaleDelta ? `, ${r.creatineScaleDelta > 0 ? '+' : '−'}${weightLabel(Math.abs(r.creatineScaleDelta), 1)} creatine water` : ''}) · likely <strong>${weightLabel(cutLowEnd)}–${weightLabel(cutHighEnd)}</strong> from TDEE uncertainty.</div>`;
     html += `<div>Tissue split: <strong>${projectedFatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(projectedFatChange), 1)}</strong> fat / <strong>${projectedLeanChange >= 0 ? '+' : '−'}${weightLabel(Math.abs(projectedLeanChange), 1)}</strong> lean · body fat <strong>~${projectedComp.bodyFatPct.toFixed(1)}%</strong> (${projectedComp.bodyFatPctLow.toFixed(1)}%–${projectedComp.bodyFatPctHigh.toFixed(1)}%).</div>`;
-    html += scanState
+    if (!scanOnly) html += scanState
       ? `<div>Cut-state equivalent: <strong>${weightLabel(projectedComparable.weight)}</strong>; the ${weightLabel(Math.abs(reboundEnd), 1)} difference is modeled non-fat scale mass, not additional fat loss.</div>`
       : `<div>Fed-state comparable: <strong>${weightLabel(projectedComparable.weight)}</strong> at <strong>~${projectedComparable.bodyFatPct.toFixed(1)}%</strong> on the fuller Jan-like DXA bracket; the dashed path currently layers about <strong>+${weightLabel(reboundEnd, 1)}</strong> of rebound toward that state.</div>`;
     html += `<div>Vs last 7 days: <strong>${deltaVsBaseline >= 0 ? 'more' : 'less'} movement by ${weightLabel(Math.abs(deltaVsBaseline), 1)}</strong> over the same ${weeks}-week window.</div>`;
@@ -3420,12 +3426,12 @@ function runScenarioPlanner() {
       value: `~${projectedComp.bodyFatPct.toFixed(1)}%`,
       sub: `${stateLabel[0].toUpperCase()}${stateLabel.slice(1)} BF · likely ${projectedComp.bodyFatPctLow.toFixed(1)}%–${projectedComp.bodyFatPctHigh.toFixed(1)}% from ~${weightLabel(projectedComp.fat, 1)} fat and ~${weightLabel(projectedComp.lean, 1)} lean`
     },
-    {
+    ...(!scanOnly ? [{
       value: weightLabel(projectedComparable.weight),
       sub: scanState
         ? `Cut-state equivalent endpoint · ${weightLabel(Math.abs(reboundEnd), 1)} modeled non-fat scale difference`
         : `Fed-state comparable endpoint on the fuller Jan-like DXA bracket · dashed line layers ~+${weightLabel(reboundEnd, 1)} toward it`
-    },
+    }] : []),
     {
       value: r.drinkSleepPenalty ? `${Math.round(r.drinkSleepPenalty)} pts` : '—',
       sub: r.drinkSleepPenalty ? `Observed next-morning sleep difference; not a calorie adjustment` : 'No observed next-morning sleep gap in this range'
@@ -3442,14 +3448,14 @@ function runScenarioPlanner() {
     },
     {
       value: weightLabel(scanState ? goalProjection.fedTargetWeight : goalProjection.cutTargetWeight),
-      sub: `${scanState ? 'Fed-state' : 'Creatine-adjusted cut-state'} target weight at ${targetBfPct.toFixed(1)}% BF`
+      sub: `Target weight in ${stateLabel} terms at ${targetBfPct.toFixed(1)}% BF`
     },
-    {
+    ...(!scanOnly ? [{
       value: weightLabel(scanState ? goalProjection.cutTargetWeight : goalProjection.fedTargetWeight),
       sub: scanState
         ? `Cut-state equivalent at the same modeled fat mass`
         : `Creatine-adjusted fuller fed-state target weight at the same BF`
-    },
+    }] : []),
     {
       value: `~${goalProjection.currentBfPct.toFixed(1)}%`,
       sub: `Current ${stateLabel} BF estimate from the DXA bracket`
@@ -3460,12 +3466,12 @@ function runScenarioPlanner() {
     },
     {
       value: weightLabel(Math.abs((scanState ? goalProjection.fedTargetWeight : goalProjection.cutTargetWeight) - goalProjection.currentWeight), 1),
-      sub: `${scanState ? 'Fed-state' : 'Cut-state'} scale distance from current ${weightLabel(goalProjection.currentWeight)}`
+      sub: `Scale distance in ${stateLabel} terms from current ${weightLabel(goalProjection.currentWeight)}`
     },
-    {
+    ...(!scanOnly ? [{
       value: weightLabel(Math.abs(goalProjection.fedTargetWeight - goalProjection.cutTargetWeight), 1),
       sub: `Modeled fed-to-cut scale offset; non-fat mass, not extra fat loss`
-    }
+    }] : [])
   ] : [{
       value: 'Need a cut',
       sub: `This setup does not create a reliable path to ${targetBfPct.toFixed(1)}% BF`
@@ -3485,7 +3491,7 @@ function runScenarioPlanner() {
         <div class="compare-card${scenarioPreset === key ? ' active-scenario-compare' : ''}">
           <div class="eyebrow">${scenarioPresetLabel(key)}</div>
           <div class="delta">${goalSnap?.achievable ? `~${goalSnap.daysToTarget} days` : 'No path'}</div>
-          <div class="tiny">${goalSnap?.achievable ? `${weightLabel(scanState ? goalSnap.fedTargetWeight : goalSnap.cutTargetWeight)} ${stateLabel}${scanState ? ` · ${weightLabel(goalSnap.cutTargetWeight)} cut eq.` : ` · ${weightLabel(goalSnap.fedTargetWeight)} fed`} · ${weightLabel(Math.abs(goalSnap.weeklyPace), 2)}/wk` : 'Current setup does not create a reliable downward pace to target.'}</div>
+          <div class="tiny">${goalSnap?.achievable ? `${weightLabel(scanState ? goalSnap.fedTargetWeight : goalSnap.cutTargetWeight)} ${stateLabel}${scanOnly ? '' : scanState ? ` · ${weightLabel(goalSnap.cutTargetWeight)} cut eq.` : ` · ${weightLabel(goalSnap.fedTargetWeight)} fed`} · ${weightLabel(Math.abs(goalSnap.weeklyPace), 2)}/wk` : 'Current setup does not create a reliable downward pace to target.'}</div>
         </div>
       `;
     }
@@ -3494,7 +3500,7 @@ function runScenarioPlanner() {
       <div class="compare-card${scenarioPreset === key ? ' active-scenario-compare' : ''}">
         <div class="eyebrow">${snapshot.label}</div>
         <div class="delta">${weightLabel(snapshot.cutState.weight)} ${stateLabel}</div>
-        <div class="tiny">${snapshot.scaleChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.scaleChange), 1)} scale · ${snapshot.fatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.fatChange), 1)} fat${scanState ? '' : ` · ${weightLabel(snapshot.fedState.weight)} fed`}</div>
+        <div class="tiny">${snapshot.scaleChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.scaleChange), 1)} scale · ${snapshot.fatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.fatChange), 1)} fat${scanState || scanOnly ? '' : ` · ${weightLabel(snapshot.fedState.weight)} fed`}</div>
       </div>
     `;
   }).join('');
@@ -3512,13 +3518,14 @@ function runScenarioPlanner() {
   document.getElementById('scenarioAssumptions').textContent = scenarioPlannerMode === 'goal'
     ? `Assumptions: working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}, time-to-goal uses the effective deficit from this setup, target BF is solved from the Apr 8 DXA cut-state anchor with the Jan 6 DXA as the fuller fed-state bracket, and the chart auto-extends far enough to show the goal path. ${creatineAssumption} Current Setup uses your last 7 ${recentWindow.source === 'non_vacation' ? 'non-vacation' : 'range'} days.${scenarioBaselineExclusions ? ` Vacation / diet-break tags stay visible in the selected range, but baseline-cut cross-checks exclude ${scenarioBaselineExclusions.text}.` : ''}`
     : `Assumptions: working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}, forecast starts from the latest weigh-in inside the selected range, Current Setup uses your last 7 ${recentWindow.source === 'non_vacation' ? 'non-vacation' : 'range'} days, cut-state body fat uses the Apr 8 DXA anchor, fed-state comparable output uses the fuller Jan 6 DXA bracket, and the dashed line shows a scenario-sensitive rebound path toward that fuller state. ${creatineAssumption}${scenarioBaselineExclusions ? ` Vacation / diet-break tags stay visible in the selected range, but baseline-cut cross-checks exclude ${scenarioBaselineExclusions.text}.` : ''}`;
-  if (scanState) document.getElementById('scenarioAssumptions').textContent = `Sep 23 fed-state DXA anchor: ${weightLabel(DXA_SCAN_LATEST.totalMass)} logged scale weight at 18.6% reported BF. The clothed ${weightLabel(DXA_SCAN_LATEST.reportedTotalMass)} scanner mass is not used in projections. Creatine is already included. The cut-state equivalent removes ${weightLabel(activeScaleStateGap(), 1)} of empirically estimated non-fat scale mass; the model uses only intake known before each morning weigh-in and is guarded by walk-forward validation. Future loss is modeled as 95% fat / 5% fat-free mass. Working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}.`;
+  const scenarioAnchor = bodyCompAnchorForDate(currentComp.anchorDate);
+  if (scanState || scanOnly) document.getElementById('scenarioAssumptions').textContent = `${formatShortDate(scenarioAnchor.date)} DXA anchor: ${weightLabel(scenarioAnchor.totalMass)} home scale at ${scenarioAnchor.bodyFatPct.toFixed(1)}% reported BF. ${scanOnly ? `${scenarioAnchor.context} No fed/cut offset is assumed. Only changes from the modeled scan-day creatine water are applied.` : `The cut-state equivalent removes ${weightLabel(activeScaleStateGap(), 1)} of modeled non-fat scale mass.`} The projection still assumes 95% fat / 5% fat-free mass loss; this is not a finding from the scan. Working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}.`;
   document.getElementById('scenarioAssumptions').textContent += ` Food excludes alcohol; estimated alcohol is added once using the same drink parser as the dashboard. ${alcoholBasis}. Sleep is context only and adds no calorie penalty.`;
   const forecastCopy = document.getElementById('scenarioForecastCopy');
   if (forecastCopy) {
     forecastCopy.textContent = scenarioPlannerMode === 'goal'
       ? `Auto-extends to show a plausible path toward ${targetBfPct.toFixed(1)}% BF, with your active setup compared against core preset timelines.`
-      : currentBodyCompScan(rangeDays) ? `Starts from the ${formatShortDate(DXA_SCAN_LATEST.date)} DXA measurement and same-day logged scale weight, and compares your active scenario with current pace and core preset paths.`
+      : currentBodyCompScan(rangeDays) ? `Starts from the ${formatShortDate(scenarioAnchor.date)} DXA measurement and same-day home weight, and compares your active scenario with current pace and core preset paths.`
       : 'Starts from the latest weigh-in inside the selected range and compares your active scenario with current pace and core preset paths.';
   }
 }

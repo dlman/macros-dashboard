@@ -1167,9 +1167,10 @@ function updateBodyCompChart(days) {
   document.querySelector('[data-body-comp-state="fed"]').textContent = 'Fed / Scan';
   const summary = document.getElementById('dxaScanSummary');
   if (summary) summary.innerHTML = `
-    <div class="dxa-scan-heading"><strong>Latest DXA: ${formatShortDate(DXA_SCAN_LATEST.date)}, 2026 · ${DXA_SCAN_LATEST.bodyFatPct}% BF</strong><span>Measured · ${weightLabel(DXA_SCAN_LATEST.totalMass)}</span></div>
-    <table class="dxa-history"><thead><tr><th>Scan</th><th>BF</th><th>Fat</th><th>Lean</th><th>Bone</th><th>VAT</th></tr></thead><tbody>${DXA_SCANS.map(scan => `<tr><th>${formatShortDate(scan.date)}</th><td>${scan.bodyFatPct.toFixed(1)}%</td><td>${weightValue(scan.fatMass, 1)}</td><td>${weightValue(scan.leanMass, 1)}</td><td>${weightValue(scan.boneMass, 1)}</td><td>${weightValue(scan.visceralFat, 2)}</td></tr>`).join('')}</tbody></table>
-    <div class="dxa-scan-note">Mass in ${weightUnit()} · lean excludes bone · VAT = visceral fat. September uses the same-day ${weightLabel(DXA_SCAN_LATEST.totalMass)} scale weight with the reported 18.6% BF; the clothed ${weightLabel(DXA_SCAN_LATEST.reportedTotalMass)} scanner mass is excluded. The validated intake model estimates that scan at ${weightLabel(activeScaleStateGap(), 1)} above cut-state; creatine was already stabilized.</div>`;
+    <div class="dxa-scan-heading"><strong>Latest DXA: ${formatShortDate(DXA_SCAN_LATEST.date)}, ${DXA_SCAN_LATEST.date.slice(0, 4)} · ${DXA_SCAN_LATEST.bodyFatPct.toFixed(1)}% BF</strong><span>${weightLabel(DXA_SCAN_LATEST.reportedTotalMass)} reported · ${weightLabel(DXA_SCAN_LATEST.totalMass)} home scale</span></div>
+    <table class="dxa-history"><thead><tr><th>Scan</th><th>BF</th><th>Fat</th><th>Lean</th><th>Bone</th><th>VAT</th></tr></thead><tbody>${DXA_SCANS.map(scan => `<tr><th>${formatShortDate(scan.date)}</th><td>${scan.bodyFatPct.toFixed(1)}%</td><td>${weightValue(scan.reportedFatMass ?? scan.fatMass, 1)}</td><td>${weightValue(scan.reportedLeanMass ?? scan.leanMass, 1)}</td><td>${weightValue(scan.reportedBoneMass ?? scan.boneMass, 1)}</td><td>${weightValue(scan.visceralFat, 2)}</td></tr>`).join('')}</tbody></table>
+    <div class="dxa-scan-note">${DXA_SCAN_LATEST.context} Lean mass is not a direct muscle measurement. No fed/cut offset is assumed for this scan.</div>
+    <div class="dxa-scan-note">Mass in ${weightUnit()} · lean excludes bone · VAT = visceral fat. For September and December, the chart and projections use same-day home weight with the reported BF; the table retains the report's rounded masses.</div>`;
   const compact = isCompactMobileViewport();
   const chart = allCharts.bodyCompChart;
   const bodyComp = bodyCompEstimate(days, bodyCompState);
@@ -1221,10 +1222,10 @@ function updateBodyCompChart(days) {
       const stateNote = bodyCompState === 'fed' && d.stateDelta
         ? ` Fed-state comparable: ${weightLabel(d.weight)} (${d.stateDelta >= 0 ? '+' : ''}${weightLabel(d.stateDelta, 2)} vs cut-state)`
         : ` Total: ${weightLabel(d.weight)}`;
-      return [` DXA measured point on ${d.scanLabel || d.date}`, stateNote, glycoNote, deltaNote].filter(Boolean);
+      return [` DXA measured point on ${d.scanLabel || d.date}`, stateNote, d.context, glycoNote, deltaNote].filter(Boolean);
     }
     return [
-      ` Estimated from dynamic DXA model (${d.displayState === 'fed' ? 'fed-state' : 'cut-state equivalent'})`,
+      ` Estimated from dynamic DXA model (${d.displayState === 'scan' ? 'scan-state' : d.displayState === 'fed' ? 'fed-state' : 'cut-state equivalent'})`,
       bodyCompCreatineNote(d),
       ` Likely BF range: ${d.bodyFatPctLow.toFixed(1)}%–${d.bodyFatPctHigh.toFixed(1)}%`,
       ` Total: ${weightLabel(d.weight)}`,
@@ -1252,9 +1253,9 @@ function updateBodyCompChart(days) {
   if (bodyCompRangeNote) {
     bodyCompRangeNote.textContent = latestEstimated
       ? latestEstimated.measured
-        ? `Latest DXA: ${formatShortDate(latestEstimated.date)} · ${latestEstimated.bodyFatPct.toFixed(1)}% BF · ${weightLabel(latestEstimated.fat)} fat · ${weightLabel(latestEstimated.lean)} lean. Measured values remain unchanged in both views.`
-        : latestEstimated.anchorDate >= DXA_SCAN_LATEST.date
-          ? `Latest ${latestEstimated.displayState === 'fed' ? 'fed-state' : 'cut-state equivalent'} estimate: ~${latestEstimated.bodyFatPct.toFixed(1)}% BF (${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%), anchored to the Sep 23 DXA. Creatine is already included; the empirically modeled fed/cut scale gap is ${weightLabel(activeScaleStateGap(), 1)}.`
+        ? `Latest DXA: ${formatShortDate(latestEstimated.date)} · ${latestEstimated.bodyFatPct.toFixed(1)}% BF. The scan point is the same in both views.`
+        : latestEstimated.anchorDate >= DXA_SCAN_SEPTEMBER.date
+          ? `Latest ${bodyCompStateLabel(latestEstimated.anchorDate, latestEstimated.displayState)} estimate: ~${latestEstimated.bodyFatPct.toFixed(1)}% BF (${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%), anchored to the ${formatShortDate(latestEstimated.anchorDate)} DXA.`
       : compact
         ? `Latest ${bodyCompState}-state est.: ~${latestEstimated.bodyFatPct.toFixed(1)}% BF · range ${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%.`
         : bodyCompState === 'fed'

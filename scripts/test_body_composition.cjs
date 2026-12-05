@@ -5,8 +5,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
+const scanDay = new Date(2026, 11, 5, 12).getTime();
 const context = vm.createContext({
   console,
+  Date: class extends Date {
+    constructor(...args) { super(...(args.length ? args : [scanDay])); }
+    static now() { return scanDay; }
+  },
   window: { matchMedia: () => ({ matches: false }) },
   localStorage: { getItem: () => null },
   document: { getElementById: () => null },
@@ -23,7 +28,7 @@ test('April scan anchor and existing main-model estimate are preserved', () => {
   const scan = run('estimateBodyCompAtWeight(DXA_SCAN.totalMass, allDays, DXA_SCAN.date)');
   near(scan.bodyFatPct, 21.2);
   near(scan.lean, 120.6);
-  const cases = run(`allDays.filter(d => d.weight && d.date < DXA_SCAN_LATEST.date).map(d => {
+  const cases = run(`allDays.filter(d => d.weight && d.date < DXA_SCAN_SEPTEMBER.date).map(d => {
     const p = estimateBodyCompAtWeight(d.weight, allDays, d.date);
     const shares = bodyCompModelShares(allDays);
     const delta = d.weight - p.creatineWater - DXA_SCAN.totalMass;
@@ -34,8 +39,8 @@ test('April scan anchor and existing main-model estimate are preserved', () => {
 });
 
 test('September anchor uses the same-day scale weight and retains clothed scanner mass as provenance', () => {
-  const result = run(`({scan:DXA_SCAN_LATEST,
-    model:estimateBodyCompRangeAtWeight(DXA_SCAN_LATEST.totalMass, allDays, DXA_SCAN_LATEST.date)})`);
+  const result = run(`({scan:DXA_SCAN_SEPTEMBER,
+    model:estimateBodyCompRangeAtWeight(DXA_SCAN_SEPTEMBER.totalMass, allDays, DXA_SCAN_SEPTEMBER.date)})`);
   near(result.scan.totalMass,155.5);
   near(result.scan.reportedTotalMass,156.3);
   near(result.scan.fatMass,155.5*0.186);
@@ -48,28 +53,67 @@ test('September anchor uses the same-day scale weight and retains clothed scanne
   assert.ok(result.model.leanLow<=result.scan.leanMass && result.model.leanHigh>=result.scan.leanMass);
 });
 
-test('all three measured scans stay unmodified in both body-comp views', () => {
-  const result=run(`({cut:bodyCompEstimate(allDays,'cut').filter(p=>p.measured),fed:bodyCompEstimate(allDays,'fed').filter(p=>p.measured)})`);
-  assert.equal(result.cut.length,3);
-  for(let i=0;i<3;i++) {
+test('all four DXA points stay unchanged when changing the body-comp view', () => {
+  const result=run(`({cut:bodyCompEstimate(getAnalyticsDays(),'cut').filter(p=>p.measured),fed:bodyCompEstimate(getAnalyticsDays(),'fed').filter(p=>p.measured)})`);
+  assert.equal(result.cut.length,4);
+  for(let i=0;i<4;i++) {
     near(result.cut[i].fat,result.fed[i].fat);
     near(result.cut[i].lean,result.fed[i].lean);
     near(result.cut[i].weight,result.fed[i].weight);
     near(result.cut[i].fat+result.cut[i].lean+result.cut[i].bone,result.cut[i].weight);
   }
   near(result.cut[2].bodyFatPct,18.6);
+  near(result.cut[3].bodyFatPct,18);
 });
 
 test('new DXA can anchor current goals without fabricating a macro log or 7-day weight', () => {
-  const p=run(`({last:allDays.at(-1).date,anchor:bodyCompWeightAnchor(allDays),
-    scenario:latestWeightPointForScenario(allDays),projection:bodyFatTargetProjection(allDays,15)})`);
-  if(p.last< '2026-09-23') {
-    assert.equal(p.anchor.source,'DXA measurement');
-    assert.equal(p.anchor.date,'2026-09-23');
-    near(p.anchor.weight,155.5);
-    near(p.scenario.weight,155.5);
-    assert.equal(p.projection.currentWeightAnchor,'DXA measurement');
-  }
+  const p = run(`(() => {
+    const days = getAnalyticsDays(allDays);
+    const anchor = bodyCompWeightAnchor(days);
+    const scenario = scenarioTimeToBodyFatGoal({calories:1800,sleep:7,drinks:0},15,days,[]);
+    const projection = bodyFatTargetProjection(days,15);
+    return {anchor,scenario,projection,scan:DXA_SCAN_LATEST};
+  })()`);
+  assert.equal(p.anchor.source,'DXA measurement');
+  assert.equal(p.anchor.date,'2026-12-05');
+  near(p.anchor.weight,147.7);
+  near(p.scan.reportedTotalMass,148.6);
+  near(p.scan.reportedLeanMass,115.8);
+  near(p.scenario.currentBfPct,18);
+  near(p.scenario.cutTargetWeight,p.scenario.fedTargetWeight);
+  assert.equal(p.projection.currentWeightAnchor,'DXA measurement');
+  near(p.projection.currentBfPct,18);
+});
+
+test('December does not replace historical September estimates or invent a hydration offset', () => {
+  const p = run(`(() => {
+    const days = allDays.filter(day => day.date <= '2026-12-02');
+    const historical = bodyCompWeightAnchor(days);
+    const forecast = scenarioForecastEnvelope({calories:1800,weeks:4,sleep:7,drinks:0},getAnalyticsDays(allDays),[]);
+    return {historical,forecast};
+  })()`);
+  assert.equal(p.historical.date,'2026-12-02');
+  assert.equal(p.forecast.primaryState,'scan');
+  assert.equal(p.forecast.fedDelta,0);
+  assert.deepEqual(p.forecast.stateComparable,p.forecast.cutMid);
+});
+
+test('post-December averages retain the scan anchor across the creatine reload', () => {
+  const result = run(`(() => {
+    const scan = DXA_SCAN_LATEST;
+    const dates = dateKeysBetween('2026-12-06', '2026-12-12');
+    const prior = allDays.filter(day => day.date < scan.date && day.weight);
+    const baseline = avg(creatineAdjustedWeightDays([...prior.slice(-6), {date:scan.date,weight:scan.totalMass}]), 'weight');
+    const rows = [...prior, ...dates.map(date => ({
+      date, weight: baseline + creatineScaleAdjustmentForDate(date)
+    }))];
+    const anchor = bodyCompWeightAnchor(rows);
+    return {anchor, expected: scan.totalMass + creatineScaleDeltaFromAnchor(scan.date, anchor.date)};
+  })()`);
+  assert.equal(result.anchor.source, 'DXA-calibrated 7-day average');
+  assert.equal(result.anchor.date, '2026-12-12');
+  assert.ok(result.anchor.weight > 147.7);
+  near(result.anchor.weight, result.expected);
 });
 
 test('same-day DXA supersedes a trailing average and preserves the measured body-fat result', () => {
@@ -89,10 +133,10 @@ test('post-scan rolling weight carries only the change from the scan-date home-s
   const p=run(`(()=>{
     const days=allDays.filter(d=>d.date<='2026-09-24');
     const weights=days.filter(d=>d.weight);
-    const scanIndex=weights.findIndex(d=>d.date===DXA_SCAN_LATEST.date);
+    const scanIndex=weights.findIndex(d=>d.date===DXA_SCAN_SEPTEMBER.date);
     const baseline=avg(weights.slice(Math.max(0,scanIndex-6),scanIndex+1),'weight');
     const current=avg(weights.slice(-7),'weight');
-    return {anchor:bodyCompWeightAnchor(days),expected:DXA_SCAN_LATEST.totalMass+current-baseline,current};
+    return {anchor:bodyCompWeightAnchor(days),expected:DXA_SCAN_SEPTEMBER.totalMass+current-baseline,current};
   })()`);
   assert.equal(p.anchor.source,'DXA-calibrated 7-day average');
   near(p.anchor.weight,p.expected);
@@ -118,17 +162,15 @@ test('post-scan targets use the confirmed fed anchor and expose a cut-state equi
   }
 });
 
-test('December 30 runway uses the fed 15.5% goal and latest DXA lean-retention calibration', () => {
+test('December 30 runway uses the 15.5% goal with the December scan and no fed/cut offset', () => {
   const result = run(`yearEndBodyFatRunway(getAnalyticsDays(allDays))`);
   assert.equal(result.targetBfPct, 15.5);
   assert.equal(result.deadline, '2026-12-30');
   assert.equal(result.finalDeadline, '2026-12-31');
   assert.equal(result.finalBufferDays, 1);
-  assert.equal(result.anchorDate, '2026-09-23');
-  assert.equal(result.targetWeight, 149.4);
-  assert.equal(result.targetFedWeight, 149.4);
-  assert.equal(result.targetCutWeight, 147.2);
-  assert.ok(Math.abs((result.targetFedWeight - result.targetCutWeight) - run('activeScaleStateGap()')) < 0.05);
+  assert.equal(result.anchorDate, '2026-12-05');
+  assert.equal(result.targetWeight, result.targetCutWeight);
+  assert.equal(result.targetWeight, result.targetFedWeight);
   assert.ok(result.daysRemaining > 0);
   near(result.requiredWeeklyLoss, (result.tissueWeightRemaining / result.daysRemaining) * 7);
   near(result.requiredDailyDeficit, (result.tissueWeightRemaining * 3500) / result.daysRemaining);
