@@ -1170,15 +1170,59 @@ function updateGlycogenChart(days) {
   if (noteEl && latest) noteEl.textContent = `Current: ${latest.loadPct}% loaded (~${latest.massLbs} lbs glyco+water)`;
 }
 
+function renderDxaHistory(days) {
+  const summary = document.getElementById('dxaScanSummary');
+  if (!summary) return;
+  const end = currentBodyCompScan(days)?.date || days.at(-1)?.date;
+  const scans = DXA_SCANS.filter(scan => scan.date <= end);
+  const latest = scans.at(-1);
+  if (!latest) { summary.replaceChildren(); return; }
+  const expanded = summary.querySelector('details')?.open;
+  const profile = dxaCalibrationForAnchor(latest);
+  const mass = value => weightValue(value, 1) ?? '—';
+  const scanDate = date => `${formatShortDate(date)}, ${date.slice(0, 4)}`;
+  const metrics = latest.reportedTotalMass
+    ? `${weightLabel(latest.reportedTotalMass)} reported · ${weightLabel(latest.totalMass)} home scale`
+    : weightLabel(latest.totalMass);
+  summary.innerHTML = `
+    <div class="dxa-scan-heading"><strong>Latest DXA · ${scanDate(latest.date)} · ${latest.bodyFatPct.toFixed(1)}% BF</strong><span>${metrics}</span></div>
+    <table class="dxa-history" aria-label="DXA measurements"><thead><tr><th>Scan</th><th>BF</th><th>Fat</th><th>Lean</th><th>Bone</th><th>VAT</th></tr></thead>
+      <tbody>${scans.map(scan => `<tr><th scope="row">${formatShortDate(scan.date)}</th>
+        <td>${scan.bodyFatPct.toFixed(1)}%</td><td>${mass(scan.reportedFatMass ?? scan.fatMass)}</td>
+        <td>${mass(scan.reportedLeanMass ?? scan.leanMass)}</td><td>${mass(scan.reportedBoneMass ?? scan.boneMass)}</td>
+        <td>${weightValue(scan.visceralFat, 2) ?? '—'}</td></tr>`).join('')}</tbody>
+    </table>
+    <div class="dxa-scan-note">Mass in ${weightUnit()} · lean excludes bone · VAT = visceral fat. ${latest.context || ''}</div>
+    ${profile ? renderDxaCalibration(profile, expanded) : ''}`;
+}
+
+function renderDxaCalibration(profile, expanded) {
+  const checked = profile.checks.filter(row => !row.skipped);
+  if (!checked.length) return '<p class="dxa-scan-note">Waiting for comparable pre-scan weights.</p>';
+  const meanMiss = key => (checked.reduce((sum, row) => sum + Math.abs(row.actual - row[key]), 0) / checked.length).toFixed(2);
+  const pct = x => `${x.toFixed(2)}%`;
+  const fat = 100 * (1 - profile.cutShare);
+  const low = 100 * (1 - Math.min(0.40, profile.cutShare + profile.shareSpread));
+  const high = 100 * (1 - Math.max(0.05, profile.cutShare - profile.shareSpread));
+  return `<details class="dxa-calibration" ${expanded ? 'open' : ''}>
+    <summary>How the estimate is calibrated <span>${checked.length} scan checks</span></summary>
+    <p>For each unit of weight lost after adjusting for creatine water, the model assigns <strong>${fat.toFixed(1)}% to fat</strong> and ${(100 - fat).toFixed(1)}% to fat-free mass. The latter includes water and cannot tell you how much muscle changed.</p>
+    <table class="dxa-history" aria-label="Body fat estimates before each scan">
+      <thead><tr><th>Scan</th><th>Original</th><th>Replay</th><th>DXA</th></tr></thead>
+      <tbody>${profile.checks.map(row => `<tr><th scope="row">${formatShortDate(row.date)}</th>
+        ${row.skipped ? '<td colspan="2">No usable loss data</td>' : `<td>${pct(row.original)}</td><td>${pct(row.predicted)}</td>`}
+        <td>${pct(row.actual)}</td></tr>`).join('')}</tbody>
+    </table>
+    <p>Mean absolute error was <strong>${meanMiss('original')}</strong> percentage points originally and <strong>${meanMiss('predicted')}</strong> in the replay.</p>
+    <p>Each replay starts with the original weight estimate and uses only earlier scan results. The first starts with an 80% fat assumption. Later scans update the split for future estimates.</p>
+    <p>The model also checks what happens if fat accounts for ${low.toFixed(0)}–${high.toFixed(0)}% of the loss. Past errors widen the displayed range by about ±${profile.errorScale.toFixed(1)} percentage points around the estimate. Measured DXA values stay fixed.</p>
+  </details>`;
+}
+
 function updateBodyCompChart(days) {
   document.querySelector('[data-body-comp-state="cut"]').textContent = 'Cut Equivalent';
   document.querySelector('[data-body-comp-state="fed"]').textContent = 'Fed / Scan';
-  const summary = document.getElementById('dxaScanSummary');
-  if (summary) summary.innerHTML = `
-    <div class="dxa-scan-heading"><strong>Latest DXA: ${formatShortDate(DXA_SCAN_LATEST.date)}, ${DXA_SCAN_LATEST.date.slice(0, 4)} · ${DXA_SCAN_LATEST.bodyFatPct.toFixed(1)}% BF</strong><span>${weightLabel(DXA_SCAN_LATEST.reportedTotalMass)} reported · ${weightLabel(DXA_SCAN_LATEST.totalMass)} home scale</span></div>
-    <table class="dxa-history"><thead><tr><th>Scan</th><th>BF</th><th>Fat</th><th>Lean</th><th>Bone</th><th>VAT</th></tr></thead><tbody>${DXA_SCANS.map(scan => `<tr><th>${formatShortDate(scan.date)}</th><td>${scan.bodyFatPct.toFixed(1)}%</td><td>${weightValue(scan.reportedFatMass ?? scan.fatMass, 1)}</td><td>${weightValue(scan.reportedLeanMass ?? scan.leanMass, 1)}</td><td>${weightValue(scan.reportedBoneMass ?? scan.boneMass, 1)}</td><td>${weightValue(scan.visceralFat, 2)}</td></tr>`).join('')}</tbody></table>
-    <div class="dxa-scan-note">${DXA_SCAN_LATEST.context} Lean mass is not a direct muscle measurement. No fed/cut offset is assumed for this scan.</div>
-    <div class="dxa-scan-note">Mass in ${weightUnit()} · lean excludes bone · VAT = visceral fat. For September and December, the chart and projections use same-day home weight with the reported BF; the table retains the report's rounded masses.</div>`;
+  renderDxaHistory(days);
   const compact = isCompactMobileViewport();
   const chart = allCharts.bodyCompChart;
   const bodyComp = bodyCompEstimate(days, bodyCompState);
@@ -1235,7 +1279,7 @@ function updateBodyCompChart(days) {
     return [
       ` Estimated from dynamic DXA model (${d.displayState === 'scan' ? 'scan-state' : d.displayState === 'fed' ? 'fed-state' : 'cut-state equivalent'})`,
       bodyCompCreatineNote(d),
-      ` Likely BF range: ${d.bodyFatPctLow.toFixed(1)}%–${d.bodyFatPctHigh.toFixed(1)}%`,
+      ` Modeled BF range: ${d.bodyFatPctLow.toFixed(1)}%–${d.bodyFatPctHigh.toFixed(1)}%`,
       ` Total: ${weightLabel(d.weight)}`,
       glycoNote
     ].filter(Boolean);
@@ -1263,7 +1307,7 @@ function updateBodyCompChart(days) {
       ? latestEstimated.measured
         ? `Latest DXA: ${formatShortDate(latestEstimated.date)} · ${latestEstimated.bodyFatPct.toFixed(1)}% BF. The scan point is the same in both views.`
         : latestEstimated.anchorDate >= DXA_SCAN_SEPTEMBER.date
-          ? `Latest ${bodyCompStateLabel(latestEstimated.anchorDate, latestEstimated.displayState)} estimate: ~${latestEstimated.bodyFatPct.toFixed(1)}% BF (${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%), anchored to the ${formatShortDate(latestEstimated.anchorDate)} DXA.`
+          ? `${formatShortDate(latestEstimated.date)} weigh-in · ~${latestEstimated.bodyFatPct.toFixed(1)}% BF (${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%). Overview uses a rolling weight average.`
       : compact
         ? `Latest ${bodyCompState}-state est.: ~${latestEstimated.bodyFatPct.toFixed(1)}% BF · range ${latestEstimated.bodyFatPctLow.toFixed(1)}%–${latestEstimated.bodyFatPctHigh.toFixed(1)}%.`
         : bodyCompState === 'fed'

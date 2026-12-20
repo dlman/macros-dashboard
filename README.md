@@ -15,6 +15,16 @@ Personal nutrition, weight, sleep, and training dashboard built as a static mult
 
 Open `index.html` in a browser.
 
+## Body fat calibration
+
+Overview and Explore use a rolling weight trend anchored to the latest DXA. Progress also shows estimates from individual weigh-ins and a comparison of pre-scan forecasts with the measurements. The trend and the individual reading can differ. The new calibration applies from the December 5 scan forward. Earlier charts keep their historical assumptions.
+
+For each completed interval the dashboard predicts body fat using only the preceding scans, records the miss, then updates the assumed fat-free share of adjusted weight loss. Only the change in modeled creatine water since the reference scan is removed. The correction is zero at the measured weight on the scan date and scales with loss. It does not change the weight-gain model.
+
+The first three pre-scan estimates and their inputs are frozen in `DXA_FORECAST_HISTORY` in `js/core.js`. The revision on each entry identifies the original code and data. For a previous share `s`, original prediction `p`, and adjusted loss `x` as a percentage of the forecast weight, the replay at share `t` is `p + x × (t − s)`. The fit minimizes squared errors in percentage points, with one prior observation at 20% fat-free share and 5% adjusted loss. The fit is constrained to 5–40% fat-free share. Those choices stabilize a small sample. The range uses the original root mean squared error as a minimum margin and varies the share by that error divided by the square root of the summed squared loss percentages including the prior. It is a sensitivity range with no guaranteed coverage.
+
+To add a scan, append a chronological entry to `DXA_SCANS` following `DXA_SCAN_DECEMBER`. Use the same-day home weight for `totalMass`, the reported percentage for `bodyFatPct`, and consistent fat, lean and bone masses. Keep rounded report values in the separate `reported…` fields. Use `state: 'scan'` for the same basis as December. The dashboard reconstructs the pre-scan forecast from earlier weigh-ins, excluding the new measurement and all later dates. It skips fitting intervals without adjusted loss or at least three distinct weigh-in days in the preceding week. A skipped scan still anchors subsequent estimates. Run `python3 scripts/update_data_asset_version.py` and `python3 scripts/validate_dashboard_build.py` after edits.
+
 ## GitHub Pages
 
 This repo is set up to publish the dashboard from the root `index.html` file on the `main` branch.

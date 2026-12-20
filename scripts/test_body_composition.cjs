@@ -24,6 +24,123 @@ const near = (actual, expected, label = '') => assert.ok(
   Math.abs(actual - expected) < 1e-8, `${label}: ${actual} != ${expected}`
 );
 
+test('archived scan forecasts are scored before updating the loss split', () => {
+  const result = run(`DXA_CALIBRATIONS.get(DXA_SCAN_DECEMBER.date)`);
+  assert.equal(result.count, 3);
+  const [apr, sep, dec] = result.checks;
+  assert.equal(apr.cutShare, 0.20);
+  assert.deepEqual([apr, sep, dec].map(p => p.original.toFixed(2)), ['20.23', '17.74', '16.88']);
+  assert.deepEqual([apr, sep, dec].map(p => p.predicted.toFixed(2)), ['20.44', '18.19', '17.43']);
+  for (const row of result.checks) assert.ok(row.asOf < row.date);
+  const mae = key => result.checks.reduce((sum, row) => sum + Math.abs(row[key] - row.actual), 0) / result.count;
+  assert.equal(mae('original').toFixed(2), '0.98');
+  assert.equal(mae('predicted').toFixed(2), '0.58');
+  near(result.cutShare, 0.294092279);
+  assert.ok(result.errorScale > 0.98 && result.errorScale < 1.00);
+});
+
+test('changing a scan cannot revise its own prediction or an earlier fitted split', () => {
+  const result = run(`(() => {
+    const scans = DXA_SCANS.slice(0, 4);
+    const altered = scans.map((s, i) => i === 3 ? {...s, bodyFatPct: 17} : s);
+    const revised = buildDxaCalibrations(altered, []);
+    return { original: DXA_CALIBRATIONS.get(scans[3].date), changed: revised.get(scans[3].date),
+      before: DXA_CALIBRATIONS.get(scans[2].date), stillBefore: revised.get(scans[2].date) };
+  })()`);
+  assert.deepEqual(result.before, result.stillBefore);
+  near(result.original.checks[2].predicted, result.changed.checks[2].predicted);
+  assert.ok(result.changed.cutShare < result.original.cutShare);
+});
+
+test('the calibrated split preserves scan mass, gain assumptions and stable tissue during creatine changes', () => {
+  const result = run(`(() => {
+    const scan = DXA_SCAN_DECEMBER;
+    const date = '2026-12-18';
+    const weight = scan.totalMass + creatineScaleDeltaFromAnchor(scan.date, date);
+    const at = loss => estimateBodyCompRangeAtWeight(weight - loss, allDays, date, scan);
+    return {scan, flat: at(0), gain: at(-2), small: at(1), large: at(4), shares: bodyCompModelShares(allDays),
+      split: dxaCalibrationForAnchor(scan).cutShare,
+      historical: bodyCompModelSharesForAnchor(allDays, DXA_SCAN_SEPTEMBER).cutFatFreeShare};
+  })()`);
+  const { scan, flat, small, large, gain, split } = result;
+  near(flat.fat, scan.fatMass);
+  near(gain.fatFreeShare, result.shares.gainFatFreeShare);
+  near(result.historical, 0.05);
+  near(scan.fatMass - small.fat, 1 - split);
+  near(scan.fatMass - large.fat, 4 * (1 - split));
+  for (const p of [flat, small, large, gain]) {
+    near(p.fat + p.lean + p.bone, p.weight);
+    near(p.bodyFatPct, 100 * p.fat / p.weight);
+    near(p.fatLow + p.leanHigh + p.bone, p.weight);
+    near(p.fatHigh + p.leanLow + p.bone, p.weight);
+    assert.ok(p.bodyFatPctLow < p.bodyFatPct && p.bodyFatPct < p.bodyFatPctHigh);
+  }
+});
+
+test('the next scan is replayed on prior weights only and begins a new calibration period', () => {
+  const result = run(`(() => {
+    const current = DXA_SCAN_DECEMBER;
+    const scans = DXA_SCANS.slice(0, 4);
+    const next = {...current, date: '2027-01-05', totalMass: 143, bodyFatPct: 17.2};
+    const days = Array.from({length: 7}, (_, i) => ({
+      date: addDaysToDate(next.date, i - 7), weight: 144 - i * 0.05
+    }));
+    const past = allDays.filter(d => d.date < '2026-12-20');
+    const rows = [...past, ...days];
+    const build = more => buildDxaCalibrations([...scans, next], [...rows, ...more]).get(next.date);
+    const extra = [{date: next.date, weight: 250}, {date: '2027-01-06', weight: 110}];
+    const point = bodyCompWeightAnchor(rows);
+    const expected = estimateBodyCompAtWeight(point.weight, rows, point.date, current);
+    return {normal: build([]), future: build(extra), expected: expected.bodyFatPct,
+      prior: dxaCalibrationForAnchor(current)};
+  })()`);
+  assert.deepEqual(result.normal, result.future);
+  assert.equal(result.normal.count, 4);
+  const next = result.normal.checks.at(-1);
+  assert.equal(next.asOf, '2027-01-04');
+  near(next.predicted, result.expected);
+  near(next.cutShare, result.prior.cutShare);
+  assert.notEqual(result.normal.cutShare, result.prior.cutShare);
+});
+
+test('sparse, stale, and increasing weights do not teach the cut model', () => {
+  const results = run(`(() => {
+    const scans = [...DXA_SCANS.slice(0, 4), {...DXA_SCAN_DECEMBER, date: '2027-01-10'}];
+    const rows = (start, count, weight) => Array.from({length:count}, (_, i) => ({date: addDaysToDate(start,i),weight}));
+    return [[], rows('2027-01-08',2,140), rows('2026-12-10',7,140), rows('2027-01-03',7,155)]
+      .map(days => buildDxaCalibrations(scans, days).get('2027-01-10'));
+  })()`);
+  for (const p of results) {
+    assert.equal(p.count, 3);
+    assert.equal(p.checks.at(-1).skipped, true);
+    near(p.cutShare, 0.294092279);
+  }
+});
+
+test('after December, Overview, goal scenarios and weekly projections share a rolling starting point', () => {
+  const result = run(`(() => {
+    const days = allDays.filter(d => d.date <= '2026-12-18');
+    const values = { calories: 1800, sleep: 7, drinks: 0, weeks: 4 };
+    const p = bodyFatTargetProjection(days, 15.5);
+    const goal = scenarioTimeToBodyFatGoal(values, 15.5, days, []);
+    const series = scenarioForecastSeries('test', values, days, []);
+    const target = estimateBodyCompAtWeight(p.targetWeight, days, p.projectedDate, DXA_SCAN_DECEMBER);
+    return {p, goal, first: series.bodyComp[0], target, raw: days.findLast(d => d.weight).weight};
+  })()`);
+  const {p, goal, first, target, raw} = result;
+  assert.notEqual(p.currentWeight, raw);
+  near(goal.currentWeight, p.currentWeight);
+  near(first.weight, p.currentWeight);
+  near(first.bodyFatPct, p.currentBfPct);
+  near(goal.currentBfPct, p.currentBfPct);
+  near(target.bodyFatPct, 15.5);
+  assert.ok(p.currentBfLow < p.currentBfPct - 0.98);
+  assert.ok(p.currentBfHigh > p.currentBfPct + 0.98);
+  assert.ok(p.targetRange.weightPadding >= 2.5);
+  assert.ok(p.targetRange.cutLow < p.targetWeight && p.targetRange.cutHigh > p.targetWeight);
+  assert.ok(p.targetRange.daysLow <= p.daysToTarget && p.targetRange.daysHigh >= p.daysToTarget);
+});
+
 test('a custom deadline can cross the year without inheriting the December buffer', () => {
   const result = run("yearEndBodyFatRunway(getAnalyticsDays(allDays), 15.5, '2027-02-10')");
   assert.equal(result.deadline, '2027-02-10');
@@ -80,7 +197,7 @@ test('new DXA can anchor current goals without fabricating a macro log or 7-day 
     const anchor = bodyCompWeightAnchor(days);
     const scenario = scenarioTimeToBodyFatGoal({calories:1800,sleep:7,drinks:0},15,days,[]);
     const projection = bodyFatTargetProjection(days,15);
-    return {anchor,scenario,projection,scan:DXA_SCAN_LATEST};
+    return {anchor,scenario,projection,scan:DXA_SCAN_DECEMBER};
   })()`);
   assert.equal(p.anchor.source,'DXA measurement');
   assert.equal(p.anchor.date,'2026-12-05');
@@ -91,6 +208,8 @@ test('new DXA can anchor current goals without fabricating a macro log or 7-day 
   near(p.scenario.cutTargetWeight,p.scenario.fedTargetWeight);
   assert.equal(p.projection.currentWeightAnchor,'DXA measurement');
   near(p.projection.currentBfPct,18);
+  near(p.projection.currentBfLow,18);
+  near(p.projection.currentBfHigh,18);
 });
 
 test('December does not replace historical September estimates or invent a hydration offset', () => {
@@ -108,7 +227,7 @@ test('December does not replace historical September estimates or invent a hydra
 
 test('post-December averages retain the scan anchor across the creatine reload', () => {
   const result = run(`(() => {
-    const scan = DXA_SCAN_LATEST;
+    const scan = DXA_SCAN_DECEMBER;
     const dates = dateKeysBetween('2026-12-06', '2026-12-12');
     const prior = allDays.filter(day => day.date < scan.date && day.weight);
     const baseline = avg(creatineAdjustedWeightDays([...prior.slice(-6), {date:scan.date,weight:scan.totalMass}]), 'weight');

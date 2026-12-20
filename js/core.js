@@ -1349,7 +1349,7 @@ const DXA_SCAN_SEPTEMBER = {
   prepBasis: 'Maintenance/surplus intake before the scan; the logged scale weight was 1.3 lbs above the preceding 7-day average. The 156.3-lb scanner mass is retained only as report provenance because clothing was included.',
   source: 'DexaFit report, September 23, 2026'
 };
-const DXA_SCAN_LATEST = {
+const DXA_SCAN_DECEMBER = {
   date: '2026-12-05', totalMass: 147.7, bodyFatPct: 18.0,
   fatMass: 147.7 * 0.18, leanMass: 147.7 * (1 - 0.18) - 6.0, boneMass: 6.0,
   reportedTotalMass: 148.6, reportedFatMass: 27, reportedLeanMass: 115.8, reportedBoneMass: 6.0,
@@ -1358,15 +1358,95 @@ const DXA_SCAN_LATEST = {
   context: 'Post-vacation; about 1.5 weeks of illness and recently restarted creatine (Nov 29).',
   source: 'DexaFit report, December 5, 2026'
 };
-// Retain the previous projection assumption; the December scan does not isolate muscle change.
-const LATEST_DXA_CUT_FAT_FREE_SHARE = 0.05;
 const DXA_MODEL_BASELINE = { ...DXA_SCAN, fatMass: DXA_FAT_MASS, boneMass: DXA_BONE_MASS };
 const DXA_SCANS = [
   { ...DXA_SCAN_PREV, fatMass: 43.6, boneMass: 6.1, visceralFat: 2.39 },
   { ...DXA_SCAN, fatMass: 34.0, boneMass: 6.0, visceralFat: 1.31 },
   DXA_SCAN_SEPTEMBER,
-  DXA_SCAN_LATEST
+  DXA_SCAN_DECEMBER
 ];
+const DXA_SCAN_LATEST = DXA_SCANS.at(-1);
+
+// Frozen Overview inputs from the last commit BEFORE each DXA was logged.
+// The historical versions used different weight filters, creatine adjustments
+// and cut splits. Recomputing with today's filters would change the question.
+// The actual outcome is always read from DXA_SCANS, never from this table.
+const DXA_FORECAST_HISTORY = {
+  '2026-04-08': { revision: '3b1eeaa', asOf: '2026-04-06', weight: 160.386587835,
+    tissueLoss: 13.613412165, predicted: 20.231938773, cutShare: 0.17546875 },
+  '2026-09-23': { revision: '48dabd9', asOf: '2026-09-22', weight: 154.228571429,
+    tissueLoss: 8.171428571, predicted: 17.737721454, cutShare: 0.18122449 },
+  '2026-12-05': { revision: '002bdcc', asOf: '2026-12-04', weight: 151.458571429,
+    tissueLoss: 3.531428571, predicted: 16.881278237, cutShare: 0.05 }
+};
+
+// A slope correction preserves the measured intercept and adds no drift
+// when weight is stable. This is an effective forecast parameter, not a
+// measurement of muscle loss. Fit once per scan, independent of UI filters.
+function buildDxaCalibrations(scans, days, archived = DXA_FORECAST_HISTORY) {
+  const profiles = new Map();
+  const checks = [];
+  // Shrink toward the midpoint of the app's earlier 16–24% range. The prior
+  // carries the weight of one observation with a 5% adjusted weight change.
+  let information = 5 ** 2;
+  let numerator = 0.20 * information;
+  let cutShare = 0.20;
+  let squaredError = 0;
+  let count = 0;
+  for (let i = 1; i < scans.length; i++) {
+    const anchor = scans[i - 1];
+    const scan = scans[i];
+    if (scan.date <= anchor.date) throw new Error('DXA scans must be in chronological order');
+    const forecast = archived[scan.date] || preScanForecast(anchor, scan.date, days, cutShare);
+    if (forecast && forecast.asOf > anchor.date && forecast.asOf < scan.date &&
+        forecast.weight > 0 && forecast.tissueLoss > 0 &&
+        [forecast.predicted, forecast.weight, forecast.tissueLoss, forecast.cutShare, scan.bodyFatPct].every(Number.isFinite)) {
+      // Switching the non-fat share from s to t changes BF by x * (t - s)
+      // percentage points. Predict with earlier scans only, THEN fit this pair.
+      const x = 100 * forecast.tissueLoss / forecast.weight;
+      const predicted = forecast.predicted + x * (cutShare - forecast.cutShare);
+      const error = scan.bodyFatPct - forecast.predicted;
+      checks.push({ date: scan.date, asOf: forecast.asOf, actual: scan.bodyFatPct,
+        original: forecast.predicted, predicted, cutShare, revision: forecast.revision });
+      numerator += x * (error + x * forecast.cutShare);
+      information += x * x;
+      cutShare = Math.max(0.05, Math.min(0.40, numerator / information));
+      squaredError += error * error;
+      count++;
+    } else {
+      checks.push({ date: scan.date, actual: scan.bodyFatPct, skipped: true });
+    }
+    // Keep the size of the original misses as a conservative sensitivity
+    // scale. Three checks cannot establish statistical coverage.
+    const errorScale = count ? Math.sqrt(squaredError / count) : 0;
+    profiles.set(scan.date, {
+      count, cutShare, errorScale, shareSpread: errorScale / Math.sqrt(information), checks: checks.slice()
+    });
+  }
+  return profiles;
+}
+
+function preScanForecast(anchor, scanDate, days, cutShare) {
+  // Never ask currentBodyCompScan here. That would include the outcome.
+  const rows = days.filter(day => day.date < scanDate && Number.isFinite(day.weight) && day.weight > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const recent = rows.filter(day => day.date > anchor.date && daysBetweenDates(day.date, scanDate) <= 7);
+  if (new Set(recent.map(day => day.date)).size < 3) return null;
+  const point = scanTrendWeight(anchor, rows, rows);
+  const water = creatineScaleAdjustmentForDate(point.date);
+  const tissueLoss = anchor.totalMass - creatineScaleAdjustmentForDate(anchor.date) - (point.weight - water);
+  if (tissueLoss <= 0) return null;
+  const predicted = bodyCompAtWeightForModel(point.weight,
+    { cutFatFreeShare: cutShare, gainFatFreeShare: 0 }, water, anchor).bodyFatPct;
+  return { asOf: point.date, weight: point.weight, tissueLoss, predicted, cutShare };
+}
+
+const DXA_CALIBRATIONS = buildDxaCalibrations(DXA_SCANS, allDays);
+
+function dxaCalibrationForAnchor(anchor) {
+  // Do not rewrite previously displayed estimates before the December scan.
+  return anchor.date >= DXA_SCAN_DECEMBER.date ? DXA_CALIBRATIONS.get(anchor.date) : null;
+}
 
 function empiricalScaleState() {
   return window.dashboardData?.bayesian?.scaleState || null;
@@ -1387,8 +1467,7 @@ function activeScaleStateGap() {
 }
 
 function bodyCompAnchorForDate(date) {
-  if (date >= DXA_SCAN_LATEST.date) return DXA_SCAN_LATEST;
-  return date >= DXA_SCAN_SEPTEMBER.date ? DXA_SCAN_SEPTEMBER : DXA_MODEL_BASELINE;
+  return DXA_SCANS.findLast(scan => scan.date >= DXA_SCAN_SEPTEMBER.date && scan.date <= date) || DXA_MODEL_BASELINE;
 }
 
 function currentBodyCompScan(days) {
@@ -1399,7 +1478,7 @@ function currentBodyCompScan(days) {
   const latestCompletedDate = allDays.findLast(day => day.date <= YESTERDAY_ISO)?.date;
   const scanLimit = end === latestCompletedDate ? today : end < today ? end : today;
   // Measured scans can appear today even when today's incomplete macros are excluded.
-  return [DXA_SCAN_LATEST, DXA_SCAN_SEPTEMBER].find(scan =>
+  return DXA_SCANS.findLast(scan => scan.date >= DXA_SCAN_SEPTEMBER.date &&
     scan.date <= scanLimit && scan.date >= lastWeightDate && scan.date >= days[0].date) || null;
 }
 
@@ -1479,9 +1558,10 @@ function bodyCompModelShares(days = allDays) {
 
 function bodyCompModelSharesForAnchor(days = allDays, anchor = DXA_MODEL_BASELINE) {
   const shares = bodyCompModelShares(days);
-  return anchor.date >= DXA_SCAN_SEPTEMBER.date
-    ? { ...shares, cutFatFreeShare: LATEST_DXA_CUT_FAT_FREE_SHARE }
-    : shares;
+  const calibration = dxaCalibrationForAnchor(anchor);
+  if (calibration) return { ...shares, cutFatFreeShare: calibration.cutShare };
+  if (anchor.date === DXA_SCAN_SEPTEMBER.date) return { ...shares, cutFatFreeShare: 0.05 };
+  return shares;
 }
 
 function bodyCompConfidenceScore(days = allDays) {
@@ -1523,16 +1603,17 @@ function bodyCompAtWeightForModel(weight, { cutFatFreeShare, gainFatFreeShare },
 
 function estimateBodyCompRangeAtWeight(weight, days = allDays, dateStr = null, modelAnchor = null) {
   const base = estimateBodyCompAtWeight(weight, days, dateStr, modelAnchor);
-  const anchor = bodyCompAnchorForDate(base.anchorDate);
+  const anchor = modelAnchor || bodyCompAnchorForDate(base.anchorDate);
+  const calibration = dxaCalibrationForAnchor(anchor);
   const confidenceScore = bodyCompConfidenceScore(days);
-  const { cutFatFreeShare, gainFatFreeShare } = bodyCompModelSharesForAnchor(days, anchor);
   const creatineWater = base.creatineWater || 0;
   const tissueWeight = base.tissueWeight ?? Math.max(weight - creatineWater, 0);
   const weightDelta = tissueWeight - (anchor.totalMass - base.anchorCreatineWater);
-  const baseShare = weightDelta < 0 ? cutFatFreeShare : gainFatFreeShare;
-  const sharePad = 0.018 + ((1 - confidenceScore) * 0.03);
+  const baseShare = base.fatFreeShare;
+  const sharePad = Math.max(0.018 + ((1 - confidenceScore) * 0.03),
+    weightDelta < 0 ? calibration?.shareSpread || 0 : 0);
   const shareOptions = [
-    Math.max(0.02, baseShare - sharePad),
+    Math.max(calibration && weightDelta < 0 ? 0.05 : 0.02, baseShare - sharePad),
     baseShare,
     Math.min(0.4, baseShare + sharePad)
   ];
@@ -1546,7 +1627,7 @@ function estimateBodyCompRangeAtWeight(weight, days = allDays, dateStr = null, m
   const fatVals = variants.map(v => v.fat);
   const leanVals = variants.map(v => v.lean);
   const bfVals = variants.map(v => v.bodyFatPct);
-  const minBfPad = 0.45 + ((1 - confidenceScore) * 0.55);
+  const minBfPad = Math.max(0.45 + ((1 - confidenceScore) * 0.55), calibration?.errorScale || 0);
   const bodyFatPctLow = Math.max(0, Math.min(Math.min(...bfVals), base.bodyFatPct - minBfPad));
   const bodyFatPctHigh = Math.min(100, Math.max(Math.max(...bfVals), base.bodyFatPct + minBfPad));
   const fatLowFromBf = weight * (bodyFatPctLow / 100);
@@ -1650,9 +1731,9 @@ function applyBodyCompStateDelta(point, stateDelta = 0, displayState = 'fed') {
 function bodyCompEstimate(days = allDays, state = 'cut') {
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || '2026-01-01';
-  const rangeEnd = currentBodyCompScan(days)?.date === DXA_SCAN_LATEST.date
-    && DXA_SCAN_LATEST.date > (allDates[end] || YESTERDAY_ISO)
-    ? DXA_SCAN_LATEST.date : allDates[end] || YESTERDAY_ISO;
+  const endDate = allDates[end] || YESTERDAY_ISO;
+  const scanDate = currentBodyCompScan(days)?.date;
+  const rangeEnd = scanDate > endDate ? scanDate : endDate;
   const scans = DXA_SCANS.filter(scan => scan.date >= rangeStart && scan.date <= rangeEnd);
   const scanDates = new Set(scans.map(scan => scan.date));
   const points = days.filter(day => day.weight && !scanDates.has(day.date))
@@ -1860,9 +1941,17 @@ function scenarioEnergyBalance(foodCalories, drinkNightsPerWeekValue = 0, days =
   return { tdee, foodCalories, alcohol, totalDailyIntake, effectiveDeficit: tdee - totalDailyIntake };
 }
 
+// Keep the scenario starting weight on the same basis as Overview. The
+// daily chart still shows individual readings, including the latest raw one.
+function scenarioStartingPoint(days) {
+  const latest = latestWeightPointForScenario(days);
+  if (!latest || latest.measured || latest.date <= DXA_SCAN_DECEMBER.date) return latest;
+  return bodyCompWeightAnchor(days) || latest;
+}
+
 // What-if calculation
 function calculateWhatIf(dailyCal, weeks, avgSleep, drinkNightsPerWeek = 0, days = allDays, sleep = sleepData) {
-  const latestWeightPoint = latestWeightPointForScenario(days);
+  const latestWeightPoint = scenarioStartingPoint(days);
   const currentWeight = latestWeightPoint?.weight ?? 162;
   const anchorDate = latestWeightPoint?.date || allDays[allDays.length - 1]?.date || YESTERDAY_ISO;
   const projectedDate = addDaysToDate(anchorDate, Math.round(weeks * 7));
@@ -1953,7 +2042,7 @@ function scenarioTimeToBodyFatGoal(values, targetBfPct = 18, days = allDays, sle
 function scenarioComparisonSnapshot(label, values, days = allDays, sleep = sleepData) {
   const projection = calculateWhatIf(values.calories, values.weeks, values.sleep, values.drinks, days, sleep);
   const currentDate = latestWeightPointForScenario(days)?.date || YESTERDAY_ISO;
-  const projectedStates = scenarioProjectedBodyComp(parseFloat(projection.projectedWeight), days, projection.projectedDate);
+  const projectedStates = scenarioProjectedBodyComp(projection.projectedWeightExact, days, projection.projectedDate);
   const currentStates = scenarioProjectedBodyComp(projection.currentWeight, days, currentDate);
   return {
     label,
@@ -1970,7 +2059,7 @@ function scenarioComparisonSnapshot(label, values, days = allDays, sleep = sleep
 
 function scenarioForecastEnvelope(values, days = allDays, sleep = sleepData) {
   const weeks = Math.max(1, values.weeks);
-  const latestWeightPoint = latestWeightPointForScenario(days);
+  const latestWeightPoint = scenarioStartingPoint(days);
   const currentWeight = latestWeightPoint?.weight ?? 162;
   const anchorDate = latestWeightPoint?.date || allDays[allDays.length - 1]?.date || YESTERDAY_ISO;
   const anchor = bodyCompAnchorForDate(anchorDate);
@@ -1993,7 +2082,7 @@ function scenarioForecastEnvelope(values, days = allDays, sleep = sleepData) {
   const reboundSeries = Array.from({ length: weeks + 1 }, (_, week) => {
     const day = week * 7;
     const date = addDaysToDate(anchorDate, day);
-    const fullFedGap = bodyCompFedDelta(bodyCompAnchorForDate(date));
+    const fullFedGap = bodyCompFedDelta(anchor);
     const targetOffset = fullFedGap * reboundFactor;
     return +(targetOffset + ((latestScaleOffset - targetOffset) * Math.exp(-(day / 5.5)))).toFixed(2);
   });
@@ -3741,7 +3830,15 @@ function latestRollingWeightAnchor(days = allDays, window = 7) {
 function bodyFatProjectionRange(targetWeight, fedTargetWeight, currentWeight, dailySlope, confidence, residualStdDev, currentDate, targetBfPct, days) {
   const confidencePadding = confidence?.cls === 'high' ? 1.1 : confidence?.cls === 'medium' ? 1.7 : 2.4;
   const residualPadding = Math.min(0.9, Math.max(0, residualStdDev || 0) * 0.35);
-  const weightPadding = +(confidencePadding + residualPadding).toFixed(1);
+  const anchor = bodyCompAnchorForDate(currentDate);
+  const calibration = dxaCalibrationForAnchor(anchor);
+  // On the loss branch, d(BF%)/d(weight) = (fat share in % - BF%) / weight.
+  // Convert the scan error to a weight margin for both target and ETA bands.
+  // The two sources of error can overlap, so use the wider margin.
+  const sensitivity = calibration && 100 * (1 - calibration.cutShare) - targetBfPct;
+  const scanPadding = targetBfPct < anchor.bodyFatPct && sensitivity > 0
+    ? calibration.errorScale * targetWeight / sensitivity : 0;
+  const weightPadding = +Math.max(confidencePadding + residualPadding, scanPadding).toFixed(1);
   const cutLow = targetWeight - weightPadding;
   const cutHigh = targetWeight + weightPadding;
   const fedLow = fedTargetWeight - weightPadding;
@@ -3766,6 +3863,24 @@ function bodyFatProjectionRange(targetWeight, fedTargetWeight, currentWeight, da
   };
 }
 
+function scanTrendWeight(modelAnchor, weightDays, history) {
+  const latest = weightDays.at(-1);
+  // Compare averages after putting each reading on the same creatine-water basis.
+  const homeWeight = { date: modelAnchor.date, weight: modelAnchor.totalMass };
+  const before = [...history.filter(day => day.weight && day.date < modelAnchor.date), homeWeight].slice(-7);
+  const recent = [...before, ...weightDays.filter(day => day.date > modelAnchor.date)].slice(-7);
+  const baseline = avg(creatineAdjustedWeightDays(before), 'weight');
+  const current = avg(creatineAdjustedWeightDays(recent), 'weight');
+  return {
+    date: latest.date,
+    weight: modelAnchor.totalMass + current - baseline + creatineScaleDeltaFromAnchor(modelAnchor.date, latest.date),
+    rawWeight: avg(recent, 'weight'),
+    sampleSize: recent.length,
+    window: recent.length,
+    source: 'DXA-calibrated 7-day average'
+  };
+}
+
 function bodyCompWeightAnchor(days) {
   const scan = currentBodyCompScan(days);
   if (scan) return { date: scan.date, weight: scan.totalMass, sampleSize: 1, source: 'DXA measurement' };
@@ -3774,20 +3889,7 @@ function bodyCompWeightAnchor(days) {
   const latest = weightDays[weightDays.length - 1];
   const modelAnchor = bodyCompAnchorForDate(latest?.date);
   if (modelAnchor.state === 'scan' && latest.date > modelAnchor.date) {
-    // Compare averages after putting each reading on the same creatine-water basis.
-    const homeWeight = { date: modelAnchor.date, weight: modelAnchor.totalMass };
-    const before = [...allDays.filter(day => day.weight && day.date < modelAnchor.date), homeWeight].slice(-7);
-    const recent = [...before, ...weightDays.filter(day => day.date > modelAnchor.date)].slice(-7);
-    const baseline = avg(creatineAdjustedWeightDays(before), 'weight');
-    const current = avg(creatineAdjustedWeightDays(recent), 'weight');
-    return {
-      date: latest.date,
-      weight: modelAnchor.totalMass + current - baseline + creatineScaleDeltaFromAnchor(modelAnchor.date, latest.date),
-      rawWeight: avg(recent, 'weight'),
-      sampleSize: recent.length,
-      window: recent.length,
-      source: 'DXA-calibrated 7-day average'
-    };
+    return scanTrendWeight(modelAnchor, weightDays, allDays);
   }
   const scanDayIndex = weightDays.findIndex(day => day.date === DXA_SCAN_SEPTEMBER.date);
   if (scanDayIndex >= 0 && latest?.date > DXA_SCAN_SEPTEMBER.date) {
@@ -3834,7 +3936,7 @@ function bodyFatTargetProjection(days, targetBfPct = 18) {
   if (!rollingAnchor) return null;
   const currentWeight = rollingAnchor.weight;
   const currentDate = latestWeightPointForScenario(days)?.date || YESTERDAY_ISO;
-  const current = estimateBodyCompAtWeight(currentWeight, days, currentDate);
+  const current = estimateBodyCompRangeAtWeight(currentWeight, days, currentDate);
   const latestGlycogenDay = [...days].reverse().find(d => glycogenByDate[d.date]) || null;
   const currentGlycogenState = latestGlycogenDay ? glycogenByDate[latestGlycogenDay.date] : null;
   const fedStateDelta = currentGlycogenState ? +(glycogenRefState.massLbs - currentGlycogenState.massLbs).toFixed(2) : 0;
@@ -3857,6 +3959,8 @@ function bodyFatTargetProjection(days, targetBfPct = 18) {
     fedStateTargetWeight: +fedStateTargetWeight.toFixed(1),
     targetRange: range,
     currentBfPct: current.bodyFatPct,
+    currentBfLow: rollingAnchor.source === 'DXA measurement' ? current.bodyFatPct : current.bodyFatPctLow,
+    currentBfHigh: rollingAnchor.source === 'DXA measurement' ? current.bodyFatPct : current.bodyFatPctHigh,
     targetBfPct,
     currentWeight,
     currentWeightAnchor: rollingAnchor.source || '7-day average',
