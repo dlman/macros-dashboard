@@ -35,6 +35,7 @@ const TICK = () => ({ color: getComputedStyle(document.documentElement).getPrope
 
 // Goals (editable via settings)
 const DEFAULT_BODY_FAT_DEADLINE = '2026-12-30';
+const WORKING_BODY_FAT_PCT = 15.8;
 let goals = { deadline: DEFAULT_BODY_FAT_DEADLINE, calories: 2100, protein: null, carbs: 150, fat: 80, sleep: 7, sleepPerf: 70, bedtime: '12:30 AM' };
 const STORAGE_KEY = 'macros_dashboard_v4_state';
 const DEFAULT_RECOVERY_WEIGHTS = { sleep: 0.45, efficiency: 0.25, resp: 0.10, drink: 0.20 };
@@ -4018,7 +4019,7 @@ function rollingAverageWeightPace(days = getAnalyticsDays(), lookbackDays = 28, 
   };
 }
 
-function yearEndBodyFatRunway(days = getAnalyticsDays(), targetBfPct = 15.5, deadline = DEFAULT_BODY_FAT_DEADLINE, finalDeadline = deadline === DEFAULT_BODY_FAT_DEADLINE ? '2026-12-31' : deadline) {
+function yearEndBodyFatRunway(days = getAnalyticsDays(), targetBfPct = WORKING_BODY_FAT_PCT, deadline = DEFAULT_BODY_FAT_DEADLINE, finalDeadline = deadline === DEFAULT_BODY_FAT_DEADLINE ? '2026-12-31' : deadline) {
   const analyticsDays = baselineAnalyticsDays(getAnalyticsDays(days));
   const rollingAnchor = bodyCompWeightAnchor(analyticsDays);
   const latestWeightPoint = latestWeightPointForScenario(analyticsDays);

@@ -754,6 +754,8 @@ document.querySelectorAll('#bodyCompStateToggle .mtab').forEach(btn => {
     updateBodyCompChart(getFilteredDays());
   });
 });
+document.getElementById('whatifGoalBf').defaultValue = WORKING_BODY_FAT_PCT;
+document.getElementById('whatifGoalBfSlider').defaultValue = WORKING_BODY_FAT_PCT;
 ['whatifCal', 'whatifWeeks', 'whatifGoalBf', 'whatifDrinks'].forEach(id => {
   document.getElementById(id).addEventListener('input', () => {
     scenarioPreset = '';
@@ -769,6 +771,7 @@ document.querySelectorAll('#bodyCompStateToggle .mtab').forEach(btn => {
 syncScenarioModeUi();
 
 function syncSettingsForm() {
+  document.getElementById('goalDeadlineTarget').textContent = `${WORKING_BODY_FAT_PCT}%`;
   document.getElementById('goalDeadline').value = goals.deadline;
   document.getElementById('goalCalories').value = goals.calories;
   document.getElementById('goalProtein').value = currentProteinGoal();

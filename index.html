@@ -593,8 +593,8 @@
               </div>
               <div class="whatif-field" data-whatif-mode="goal" hidden>
                 <label>Target BF %</label>
-                <input type="number" id="whatifGoalBf" value="15.5" step="0.5">
-                <input type="range" id="whatifGoalBfSlider" min="15" max="22" step="0.5" value="15.5">
+                <input type="number" id="whatifGoalBf" step="0.1">
+                <input type="range" id="whatifGoalBfSlider" min="15" max="22" step="0.1">
               </div>
               <div class="whatif-field">
                 <label>Recent Sleep (hrs)</label>
@@ -774,7 +774,7 @@
   <h2>⚙️ Dashboard Settings</h2>
   <div class="settings-group">
     <h4>Daily Goals</h4>
-    <div class="settings-row"><label for="goalDeadline">15.5% body fat deadline (clear to hide)</label><input type="date" id="goalDeadline"></div>
+    <div class="settings-row"><label for="goalDeadline"><span id="goalDeadlineTarget"></span> body fat deadline (clear to hide)</label><input type="date" id="goalDeadline"></div>
     <div class="settings-row"><label for="goalCalories">Calorie Target</label><input type="number" id="goalCalories" value="2100"></div>
     <div class="settings-row"><label>Protein Floor (g, auto at 90% of body weight)</label><input type="number" id="goalProtein" value="153" readonly></div>
     <div class="settings-row"><label>Carb Ceiling (g)</label><input type="number" id="goalCarbs" value="150"></div>
@@ -810,9 +810,9 @@
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
 <script defer src="./js/data.js?v=e63aaf6580e7"></script>
-<script defer src="./js/core.js?v=82c230be8252"></script>
+<script defer src="./js/core.js?v=10563bd1d74e"></script>
 <script defer src="./js/weekly-planning.js?v=028787972683"></script>
 <script defer src="./js/weekly-planning-ui.js?v=170e855d097d"></script>
-<script defer src="./js/charts.js?v=e8c4a15d76e3"></script>
-<script defer src="./js/interactions.js?v=841d83511380"></script>
+<script defer src="./js/charts.js?v=9a851f2a0bad"></script>
+<script defer src="./js/interactions.js?v=368d71e9d6f2"></script>
 </body></html>

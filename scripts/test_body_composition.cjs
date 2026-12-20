@@ -289,9 +289,12 @@ test('post-scan targets use the confirmed fed anchor and expose a cut-state equi
   }
 });
 
-test('December 30 runway uses the 15.5% goal with the December scan and no fed/cut offset', () => {
+test('December 30 runway uses the 15.8% goal with the December scan and no fed/cut offset', () => {
   const result = run(`yearEndBodyFatRunway(getAnalyticsDays(allDays))`);
-  assert.equal(result.targetBfPct, 15.5);
+  assert.equal(result.targetBfPct, 15.8);
+  const previous = run(`yearEndBodyFatRunway(getAnalyticsDays(allDays), 15.5)`);
+  assert.ok(result.targetWeight > previous.targetWeight);
+  assert.ok(result.requiredWeeklyLoss < previous.requiredWeeklyLoss);
   assert.equal(result.deadline, '2026-12-30');
   assert.equal(result.finalDeadline, '2026-12-31');
   assert.equal(result.finalBufferDays, 1);

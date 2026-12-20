@@ -1110,7 +1110,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
   const runwayEl = document.getElementById('yearEndRunway');
   if (runwayEl) {
     const deadline = goals.deadline;
-    const runway = deadline ? yearEndBodyFatRunway(getAnalyticsDays(allDays), 15.5, deadline) : null;
+    const runway = deadline ? yearEndBodyFatRunway(getAnalyticsDays(allDays), WORKING_BODY_FAT_PCT, deadline) : null;
     runwayEl.hidden = !runway;
     runwayEl.classList.remove('achieved', 'on-track', 'narrow', 'adjustment');
     if (!runway) {
@@ -3300,7 +3300,7 @@ function runScenarioPlanner() {
   const weeksInput = Math.max(1, parseInt(document.getElementById('whatifWeeks').value) || 4);
   const sleepHours = parseFloat(document.getElementById('whatifSleep').value) || goals.sleep;
   const drinkNights = Math.max(0, Math.min(7, parseFloat(document.getElementById('whatifDrinks').value) || 0));
-  const targetBfPct = parseFloat(document.getElementById('whatifGoalBf').value) || 18;
+  const targetBfPct = parseFloat(document.getElementById('whatifGoalBf').value) || WORKING_BODY_FAT_PCT;
   const activeValues = { calories: cal, weeks: weeksInput, sleep: sleepHours, drinks: drinkNights, targetBfPct };
   const goalProjection = scenarioPlannerMode === 'goal'
     ? scenarioTimeToBodyFatGoal(activeValues, targetBfPct, rangeDays, rangeSleep)
