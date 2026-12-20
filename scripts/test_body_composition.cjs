@@ -24,6 +24,14 @@ const near = (actual, expected, label = '') => assert.ok(
   Math.abs(actual - expected) < 1e-8, `${label}: ${actual} != ${expected}`
 );
 
+test('a custom deadline can cross the year without inheriting the December buffer', () => {
+  const result = run("yearEndBodyFatRunway(getAnalyticsDays(allDays), 15.5, '2027-02-10')");
+  assert.equal(result.deadline, '2027-02-10');
+  assert.equal(result.finalDeadline, result.deadline);
+  assert.equal(result.finalBufferDays, 0);
+  assert.ok(result.daysRemaining > 40);
+});
+
 test('April scan anchor and existing main-model estimate are preserved', () => {
   const scan = run('estimateBodyCompAtWeight(DXA_SCAN.totalMass, allDays, DXA_SCAN.date)');
   near(scan.bodyFatPct, 21.2);

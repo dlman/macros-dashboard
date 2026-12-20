@@ -16,12 +16,54 @@ for (const file of ['js/data.js', 'js/core.js']) {
 }
 const run = source => vm.runInContext(source, context);
 
+test('saved tab, comparison, theme and deadline reload with custom recovery weights', () => {
+  const saved = {
+    activeTab: 'nutrition', calorieMode: 'compare', themePreference: 'dark',
+    goals: { deadline: '2027-02-10' },
+    recoveryWeights: { sleep: 0.5, efficiency: 0.2, resp: 0.1, drink: 0.2 }
+  };
+  const restored = vm.createContext({
+    console, window: { matchMedia: () => ({ matches: false }) },
+    localStorage: { getItem: () => JSON.stringify(saved) },
+    document: { getElementById: () => null }
+  });
+  for (const file of ['js/data.js', 'js/core.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), restored, { filename: file });
+  }
+  const state = vm.runInContext(`JSON.stringify({
+    activeTab, calorieMode: persistedState.calorieMode, themePreference, goals: { deadline: goals.deadline }, recoveryWeights
+  })`, restored);
+  assert.deepEqual(JSON.parse(state), saved);
+});
+
 test('month identity includes the year', () => {
   assert.equal(run("monthKey('2027-01-02')"), '2027-01');
   assert.deepEqual(
     run("JSON.parse(JSON.stringify(monthMetaForKey('2027-01')))").year,
     '2027',
   );
+});
+
+test('calorie views use the latest populated month and compare across January', () => {
+  const view = (mode, chosen = []) => JSON.parse(run(`JSON.stringify(calorieMonthView(
+    {'2027-02': [], '2026-01': [1], '2027-01': [2], '2026-12': [3]},
+    ${JSON.stringify(mode)}, ${JSON.stringify(chosen)}
+  ))`));
+  assert.deepEqual(view('latest').visible, ['2027-01']);
+  assert.deepEqual(view('compare').visible, ['2026-12', '2027-01']);
+  assert.deepEqual(view('all').visible, ['2026-01', '2026-12', '2027-01']);
+  assert.deepEqual(view('custom', ['2026-01']).visible, ['2026-01']);
+  assert.deepEqual(view('custom', ['2025-01']).visible, ['2027-01']);
+});
+
+test('calorie comparison never jumps a missing month or shows data outside the filter', () => {
+  const result = JSON.parse(run(`JSON.stringify(calorieMonthView(
+    {'2026-11': [1], '2026-12': [], '2027-01': [2]}, 'compare'
+  ))`));
+  assert.equal(result.canCompare, false);
+  assert.equal(result.mode, 'latest');
+  assert.deepEqual(result.visible, ['2027-01']);
+  assert.equal(run('calorieMonthView({}).visible.length'), 0);
 });
 
 test('December and January rows remain in separate year-month buckets', () => {

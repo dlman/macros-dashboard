@@ -2,10 +2,8 @@
 """
 Sync published Google Sheets CSV tabs into js/data.js.
 
-No credentials or secrets required — just publish each macro tab via
-File → Share → Publish to web → CSV, then paste the URL below.
-
-Add a new YYYY-MM entry to PUBLISHED_CSV_URLS whenever you start a new month.
+Set MACROS_CSV_URLS_JSON to map additional YYYY-MM keys to published CSV
+links. See README.md for an example.
 Sleep and steps data are preserved from the existing js/data.js (update
 those manually via WHOOP/Health exports as usual).
 
@@ -21,6 +19,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
 import time
 from collections import OrderedDict
@@ -35,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_JS_PATH = ROOT / "js" / "data.js"
 
 # ─── Published CSV URLs ────────────────────────────────────────────────────────
-# Add a new entry here whenever you publish a new month's macro tab.
+# Additional monthly tabs can be configured without modifying this file.
 # File → Share → Publish to web → select the sheet tab → CSV → Copy link
 PUBLISHED_CSV_URLS: dict[str, str] = {
     "2026-04": "https://docs.google.com/spreadsheets/d/e/2PACX-1vTJUvbmg1S1K_Db8iKiNs8CxNDsyn0W8kSAqC1mMJezQHi9JTFP2gvWP-943ybVdWIFSgRmHPsC2IE4/pub?gid=321773998&single=true&output=csv",
@@ -63,6 +62,34 @@ MACRO_ALIASES = {
     "drinks":   {"drinks", "drink", "alcohol", "alcoholnotes"},
     "notes":    {"notes", "foodnotes", "food", "meals", "mealnotes"},
 }
+
+
+def monthly_csv_urls(extra_json: str = "") -> dict[str, str]:
+    """Merge optional monthly sources without replacing built-in tab mappings."""
+    urls = PUBLISHED_CSV_URLS.copy()
+    if not extra_json.strip():
+        return urls
+    try:
+        extra = json.loads(extra_json)
+    except json.JSONDecodeError:
+        raise SystemExit("MACROS_CSV_URLS_JSON must be a JSON object keyed by YYYY-MM") from None
+    if not isinstance(extra, dict):
+        raise SystemExit("MACROS_CSV_URLS_JSON must be a JSON object keyed by YYYY-MM")
+    for month, url in extra.items():
+        if not MONTH_KEY_RE.fullmatch(month):
+            raise SystemExit("Invalid MACROS_CSV_URLS_JSON month. Expected YYYY-MM")
+        if month in urls:
+            raise SystemExit(f"{month} already has a built-in CSV source")
+        try:
+            parts = urlsplit(url if isinstance(url, str) else "")
+        except ValueError:
+            raise SystemExit(f"Invalid CSV URL for {month}") from None
+        if (parts.scheme != "https" or parts.netloc != "docs.google.com"
+                or not re.fullmatch(r"/spreadsheets/d/(?:e/)?[\w-]+/pub", parts.path)
+                or ("output", "csv") not in parse_qsl(parts.query)):
+            raise SystemExit(f"Expected a published Google Sheets CSV URL for {month}")
+        urls[month] = url
+    return dict(sorted(urls.items()))
 
 
 def normalize_header(value: str) -> str:
@@ -352,6 +379,9 @@ def apply_csv_to_bucket(
         ]))
 
     new_rows.sort(key=lambda r: r["date"])
+    if not new_rows and month_key not in buckets and month_key not in PUBLISHED_CSV_URLS:
+        print(f"  {month_key}: waiting for the first completed macro row")
+        return []
     if not new_rows:
         raise SystemExit(f"{month_key} CSV has no completed macro rows; refusing to replace existing data")
 
@@ -450,12 +480,17 @@ def main() -> None:
     existing_recovery = parse_existing_recovery_data(output_path)
     bayes_block       = extract_bayes_block(output_path)
 
-    print(f"\nFetching {len(PUBLISHED_CSV_URLS)} published CSV tab(s) …")
+    urls = monthly_csv_urls(os.environ.get("MACROS_CSV_URLS_JSON", ""))
+    print(f"\nFetching {len(urls)} published CSV tab(s) …")
     vacation_dates: list[str] = []
-    for month_key, url in PUBLISHED_CSV_URLS.items():
+    for month_key, url in urls.items():
         if not MONTH_KEY_RE.fullmatch(month_key):
             raise SystemExit(f"Invalid PUBLISHED_CSV_URLS key {month_key!r}; expected YYYY-MM")
-        rows = fetch_csv(url, f"{month_key} Macros")
+        try:
+            rows = fetch_csv(url, f"{month_key} Macros")
+        except requests.RequestException as exc:
+            # Request errors can include the published URL.
+            raise SystemExit(f"Unable to download {month_key} CSV ({type(exc).__name__})") from None
         vacation_dates.extend(apply_csv_to_bucket(macro_buckets, rows, month_key, args.allow_shrink))
 
     output = render_data_js(macro_buckets, existing_sleep, existing_steps, existing_recovery, vacation_dates, bayes_block)

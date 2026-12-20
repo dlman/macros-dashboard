@@ -325,7 +325,8 @@ function isCompactMobileViewport() {
 }
 
 function attachChartZoomHandlers() {
-  document.querySelectorAll('.chart-card canvas, .hero-main canvas').forEach(canvas => {
+  document.querySelectorAll(`[data-tab-section="${activeTab}"] canvas`).forEach(canvas => {
+    if (!allCharts[canvas.id] || canvas.dataset.zoomBound === 'true') return;
     bindTouchRangeZoom(canvas);
     const card = canvas.closest('.chart-card, .hero-main');
     if (card && !card.querySelector('.chart-reset-btn:not(.modal-reset)')) {
@@ -339,7 +340,6 @@ function attachChartZoomHandlers() {
       });
       card.appendChild(resetBtn);
     }
-    if (canvas.dataset.zoomBound === 'true') return;
     canvas.dataset.zoomBound = 'true';
     canvas.addEventListener('dblclick', () => openChartZoom(canvas));
     canvas.addEventListener('touchend', () => {
@@ -456,6 +456,7 @@ document.getElementById('addAnnotationBtn').addEventListener('click', () => {
 document.getElementById('applySettings').addEventListener('click', () => {
   const nextCalories = parseInt(document.getElementById('goalCalories').value);
   goals.calories = Number.isFinite(nextCalories) && nextCalories > 0 ? nextCalories : 2100;
+  goals.deadline = document.getElementById('goalDeadline').value;
   goals.protein = null;
   goals.carbs = parseInt(document.getElementById('goalCarbs').value) || 150;
   goals.fat = parseInt(document.getElementById('goalFat').value) || 80;
@@ -566,11 +567,11 @@ const rangeStartDateEl = document.getElementById('rangeStartDate');
 const rangeEndDateEl = document.getElementById('rangeEndDate');
 const defaultEndIdx = defaultRangeEndIndex();
 if (rangeStartDateEl && rangeEndDateEl) {
-  rangeEndDateEl.value = allDates[defaultEndIdx] || '2026-03-23';
-  rangeStartDateEl.value = allDates[0] || '2026-01-01';
-  rangeStartDateEl.min = allDates[0] || '2026-01-01';
+  rangeEndDateEl.value = allDates[defaultEndIdx] || '';
+  rangeStartDateEl.value = allDates[0] || '';
+  rangeStartDateEl.min = allDates[0] || '';
   rangeStartDateEl.max = analyticsCutoffDate();
-  rangeEndDateEl.min = allDates[0] || '2026-01-01';
+  rangeEndDateEl.min = allDates[0] || '';
   rangeEndDateEl.max = analyticsCutoffDate();
 
   function syncDateToRange() {
@@ -600,17 +601,11 @@ if (rangeStartDateEl && rangeEndDateEl) {
 }
 
 updateRangeLabels();
-let _exploreDirty = true;
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     activeTab = btn.dataset.tab;
     applyActiveTab();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (activeTab === 'explore' && _exploreDirty) {
-      renderCorrMatrix();
-      renderExploreDiagnostics();
-      _exploreDirty = false;
-    }
     refreshDashboard();
     persistUiState();
   });
@@ -629,6 +624,8 @@ document.getElementById('backToTopBtn').addEventListener('click', () => {
 // =====================================================================
 // Per-chart export
 document.querySelectorAll('.export-btn').forEach(btn => {
+  const title = btn.closest('.chart-card')?.querySelector('h3')?.textContent || 'chart';
+  btn.setAttribute('aria-label', `Save ${title} as a PNG`);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     const chartId = btn.dataset.chart;
@@ -642,27 +639,43 @@ document.querySelectorAll('.export-btn').forEach(btn => {
   });
 });
 
-// Full dashboard export
-document.getElementById('exportAllBtn').addEventListener('click', () => {
-  const main = document.getElementById('mainContent');
-  html2canvas(main, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2 }).then(canvas => {
+// Load the PNG renderer only when a user asks for an export.
+let pngRenderer;
+async function exportPng(button, element, filename) {
+  button.disabled = true;
+  try {
+    pngRenderer ??= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+      script.onload = () => resolve(window.html2canvas);
+      script.onerror = () => {
+        pngRenderer = null;
+        reject(new Error('Could not load the PNG renderer.'));
+      };
+      document.head.appendChild(script);
+    });
+    const render = await pngRenderer;
+    const canvas = await render(element, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2 });
     const link = document.createElement('a');
-    link.download = 'macros_dashboard_2026.png';
+    link.download = filename;
     link.href = canvas.toDataURL('image/png');
     link.click();
-  });
+  } catch (error) {
+    console.error('PNG export failed', error);
+    alert('Unable to save the image. Check your connection and try again.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.getElementById('exportAllBtn').addEventListener('click', event => {
+  exportPng(event.currentTarget, document.getElementById('mainContent'), `macros_${activeTab}_${localDateISO()}.png`);
 });
 
-document.getElementById('weeklyReviewExportBtn').addEventListener('click', () => {
-  const review = document.getElementById('weeklyReport');
-  html2canvas(review, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2 }).then(canvas => {
-    const link = document.createElement('a');
-    const rangeDays = displayedWeeklyReport.lastDays;
-    const stamp = rangeDays.length ? `${rangeDays[0].date}_to_${rangeDays[rangeDays.length - 1].date}` : 'latest_week';
-    link.download = `weekly_review_${stamp}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
-  });
+document.getElementById('weeklyReviewExportBtn').addEventListener('click', event => {
+  const rangeDays = displayedWeeklyReport.lastDays;
+  const stamp = rangeDays.length ? `${rangeDays[0].date}_to_${rangeDays[rangeDays.length - 1].date}` : 'latest_week';
+  exportPng(event.currentTarget, document.getElementById('weeklyReport'), `weekly_review_${stamp}.png`);
 });
 
 document.getElementById('weeklyMarkdownExportBtn').addEventListener('click', () => {
@@ -751,6 +764,7 @@ document.querySelectorAll('#bodyCompStateToggle .mtab').forEach(btn => {
 syncScenarioModeUi();
 
 function syncSettingsForm() {
+  document.getElementById('goalDeadline').value = goals.deadline;
   document.getElementById('goalCalories').value = goals.calories;
   document.getElementById('goalProtein').value = currentProteinGoal();
   document.getElementById('goalCarbs').value = goals.carbs;
@@ -786,11 +800,9 @@ function syncControlsFromState() {
   document.getElementById('themeToggle').textContent = resolvedTheme() === 'light' ? '☀️ Theme' : '🌙 Theme';
   document.getElementById('unitToggle').textContent = useMetric ? 'kg / kJ' : 'lbs / kcal';
   document.getElementById('compareMode').value = compareMode;
+  document.getElementById('compareModeHint').textContent = compareModeHints[compareMode] || '';
   document.getElementById('eventFilter').value = eventFilter;
-  document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === activeTab));
   document.querySelectorAll('.mtab[data-metric]').forEach(btn => btn.classList.toggle('active', btn.dataset.metric === currentMetric));
-  document.querySelectorAll('.mtoggle[data-chart="calories"]').forEach((btn, idx) => btn.classList.toggle('off', !calVisibility[idx]));
-  document.querySelectorAll('.mtoggle[data-chart="macro"]').forEach((btn, idx) => btn.classList.toggle('off', !macroVisibility[idx]));
 }
 
 function renderTabChrome() {
@@ -808,7 +820,7 @@ function renderTabChrome() {
 function scrollToTabTarget(selector) {
   const target = document.querySelector(selector);
   if (!target) return;
-  let current = target.parentElement;
+  let current = target;
   while (current) {
     if (current.tagName === 'DETAILS') current.open = true;
     current = current.parentElement;
@@ -820,36 +832,27 @@ function applyActiveTab() {
   document.querySelectorAll('[data-tab-section]').forEach(section => {
     section.classList.toggle('tab-section-hidden', section.dataset.tabSection !== activeTab);
   });
-  document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === activeTab));
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    const selected = btn.dataset.tab === activeTab;
+    btn.classList.toggle('active', selected);
+    btn.setAttribute('aria-pressed', String(selected));
+  });
   renderTabChrome();
 }
 
-const MOBILE_BREAKPOINT = 900;
-let responsiveLayoutInitialized = false;
-let lastResponsiveMode = window.innerWidth <= MOBILE_BREAKPOINT ? 'mobile' : 'desktop';
-
-function syncResponsiveLayout(force = false) {
-  const mobile = window.innerWidth <= MOBILE_BREAKPOINT;
-  const mode = mobile ? 'mobile' : 'desktop';
-  if (!force && mode === lastResponsiveMode) return;
-  lastResponsiveMode = mode;
-
-  const controlShell = document.getElementById('mobileControlShell');
-  if (controlShell) {
-    if (mobile) {
-      if (controlShell.dataset.userToggled !== 'true') controlShell.open = false;
-    } else {
-      controlShell.open = true;
-    }
-  }
-
-  document.querySelectorAll('.advanced-shell, .mobile-detail-shell, .explore-module').forEach(shell => {
-    if (mobile) {
-      if (shell.dataset.userToggled !== 'true') shell.open = false;
-    } else {
-      shell.open = true;
-    }
+// Mobile sections remember the user's choice across a breakpoint change.
+// Advanced analysis is opt-in at every screen size.
+let lastMobileLayout;
+const sectionState = new WeakMap();
+function syncResponsiveLayout() {
+  const mobile = isMobileViewport();
+  if (mobile === lastMobileLayout) return;
+  document.querySelectorAll('#mobileControlShell, .mobile-detail-shell, .explore-module').forEach(shell => {
+    if (lastMobileLayout === true) shell.dataset.mobileOpen = String(shell.open);
+    shell.open = !mobile || shell.dataset.mobileOpen === 'true';
+    sectionState.set(shell, shell.open);
   });
+  lastMobileLayout = mobile;
 }
 
 function persistUiState() {
@@ -857,9 +860,11 @@ function persistUiState() {
     themePreference,
     rangeStart: rangeStartIdx,
     rangeEnd: rangeEndIdx,
+    followLatest: rangeEndIdx === maxAnalyticsIndex(),
     rangePreset: activeRangePreset,
     currentMetric,
-    calVisibility,
+    calorieMode,
+    chosenMonths,
     macroVisibility,
     compareMode,
     eventFilter,
@@ -930,6 +935,9 @@ function updateWeightChart(days) {
     const rateText = `${lbsPerWeek < 0 ? '' : '+'}${weightValue(lbsPerWeek)} ${weightUnit()}/week`;
     const weightChartHeader = document.querySelector('#weightChart')?.closest('.chart-card')?.querySelector('h3');
     if (weightChartHeader) weightChartHeader.textContent = compact ? `Weight — 7d avg (${rateText})` : `Weight — 7d avg, regression (${rateText})`;
+  } else {
+    chart.data.datasets = chart.data.datasets.filter(ds => ds.label !== 'Trend');
+    document.querySelector('#weightChart').closest('.chart-card').querySelector('h3').textContent = 'Weight';
   }
 
   // Update glyco-adjusted line (what would weight be at Jan 6 glycogen level?)
@@ -1265,36 +1273,64 @@ function updateBodyCompChart(days) {
   }
 }
 
+// Keep the exact buckets used for this view, including the no-match fallback.
+// Changing the chart's legend should only redraw that chart.
+let nutritionMonths = {};
+
+function syncMonthButtons(containerId, months, visible) {
+  document.getElementById(containerId).querySelectorAll('.mtoggle').forEach((btn, index) => {
+    const key = ACTIVE_MONTHS[index].key;
+    btn.hidden = !months[key]?.length;
+    btn.setAttribute('aria-pressed', String(visible.includes(key)));
+    btn.disabled = visible.length === 1 && visible[0] === key;
+  });
+}
+
+function setMonthLines(chart, months, visible, metric, target, label) {
+  const datasets = ACTIVE_MONTHS.filter(m => visible.includes(m.key)).map(m => ({
+    label: m.label,
+    data: months[m.key].map(day => ({
+      x: Number(day.date.slice(8)), y: metric === 'calories' ? energyValue(day.calories) : day[metric], date: day.date
+    })),
+    borderColor: m.color, backgroundColor: m.bg, tension: 0.25, pointRadius: 3, pointHoverRadius: 6, borderWidth: 2, spanGaps: 1
+  }));
+  const dates = datasets.flatMap(ds => ds.data.map(point => point.x));
+  const start = dates.length ? Math.min(...dates, 30) : 1;
+  const end = Math.max(start + 1, ...dates);
+  chart.options.scales.x.min = start;
+  chart.options.scales.x.max = end;
+  chart.options.scales.x.ticks.maxTicksLimit = isMobileChartViewport() ? 8 : 16;
+  datasets.push({
+    label, data: [{ x: start, y: target }, { x: end, y: target }],
+    borderColor: resolvedTheme() === 'light' ? '#b45309' : '#fbbf24', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5
+  });
+  chart.data.datasets = datasets;
+}
+
 function updateCaloriesChart(months) {
   const chart = allCharts.caloriesChart;
-  chart.data.datasets = [
-    ...ACTIVE_MONTHS.map(m => ({ label: m.label, data: (months[m.key]||[]).map(d => ({ x: parseInt(d.date.slice(8), 10), y: energyValue(d.calories) })), borderColor: m.color, backgroundColor: m.bg, tension:0.3, pointRadius:4, pointHoverRadius:7, fill:false })),
-    { label:`Target (${energyLabel(goals.calories)})`, data: Array.from({ length: 31 }, (_, i) => ({ x: i + 1, y: energyValue(goals.calories) })), borderColor:'rgba(251,191,36,0.5)', borderDash:[8,4], pointRadius:0, fill:false, borderWidth:2 }
-  ];
-  calVisibility.forEach((visible, idx) => { chart.data.datasets[idx].hidden = !visible; });
-  const visibleEnergy = ACTIVE_MONTHS.flatMap(m => (months[m.key]||[]).map(d => energyValue(d.calories))).concat([energyValue(goals.calories)]);
-  const bounds = calcAxisBounds(visibleEnergy, useMetric ? 400 : 250);
-  chart.options.onClick = (evt, elements) => {
-    if (!elements.length || elements[0].datasetIndex >= ACTIVE_MONTHS.length) return;
-    const month = monthOrder[elements[0].datasetIndex];
-    const day = months[month][elements[0].index];
-    if (day) openPanel(day.date);
-  };
-  chart.options.plugins.tooltip.callbacks.title = ctx => {
-    const point = ctx[0];
-    if (!point || point.datasetIndex >= ACTIVE_MONTHS.length) return `Day ${point?.parsed?.x ?? ''}`;
-    const month = monthOrder[point.datasetIndex];
-    return months[month]?.[point.dataIndex]?.date || `Day ${point.parsed.x}`;
-  };
-  chart.options.plugins.tooltip.callbacks.label = ctx => ctx.parsed.y == null ? '' : ` ${ctx.dataset.label}: ${energyLabel(useMetric ? ctx.parsed.y / 4.184 : ctx.parsed.y)}`;
-  chart.options.scales.x.type = 'linear';
-  chart.options.scales.x.min = 1;
-  chart.options.scales.x.max = 31;
-  chart.options.scales.x.ticks.stepSize = 1;
-  chart.options.scales.x.ticks.precision = 0;
-  chart.options.scales.y.min = Math.max(0, Math.floor(bounds.min / (useMetric ? 250 : 100)) * (useMetric ? 250 : 100));
-  chart.options.scales.y.max = Math.ceil(bounds.max / (useMetric ? 250 : 100)) * (useMetric ? 250 : 100);
-  chart.options.scales.y.ticks.stepSize = useMetric ? 500 : 250;
+  const view = calorieMonthView(months, calorieMode, chosenMonths);
+  syncMonthButtons('calToggles', months, view.visible);
+  document.querySelectorAll('#calModes button').forEach(btn => {
+    const selected = btn.dataset.mode === view.mode;
+    btn.classList.toggle('active', selected);
+    btn.setAttribute('aria-pressed', String(selected));
+    if (btn.dataset.mode === 'compare') {
+      btn.disabled = !view.canCompare;
+      btn.title = view.canCompare ? 'Include the previous calendar month' : 'Include dates from the previous month to compare';
+    }
+  });
+  const summary = document.getElementById('calSummary');
+  const selected = ACTIVE_MONTHS.filter(m => view.visible.includes(m.key));
+  summary.innerHTML = selected.map(m =>
+    `<span style="--month-color:${m.color}">${m.longLabel} · ${energyLabel(avg(months[m.key], 'calories'))}/day</span>`
+  ).join('') + `<span class="cal-target">Target · ${energyLabel(goals.calories)}</span>`;
+  setMonthLines(chart, months, view.visible, 'calories', energyValue(goals.calories), 'Target');
+  const bounds = calcAxisBounds(chart.data.datasets.flatMap(ds => ds.data.map(point => point.y)), useMetric ? 400 : 250);
+  const step = useMetric ? 250 : 100;
+  chart.options.plugins.tooltip.callbacks.label = ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toLocaleString()} ${energyUnit()}`;
+  chart.options.scales.y.min = Math.max(0, Math.floor(bounds.min / step) * step);
+  chart.options.scales.y.max = Math.ceil(bounds.max / step) * step;
   chart.options.scales.y.ticks.callback = v => `${v.toLocaleString()} ${energyUnit()}`;
   chart.update();
 }
@@ -1351,24 +1387,25 @@ function updateWaterfallChart(days) {
 }
 
 function updateMacroChart(months) {
+  const metricLabels = { protein: 'Daily Protein (g)', carbs: 'Daily Carbs (g)', fat: 'Daily Fat (g)' };
+  document.getElementById('macroChartTitle').textContent = metricLabels[currentMetric];
   const chart = allCharts.macroChart;
-  const maxLen = Math.max(...ACTIVE_MONTHS.map(m => (months[m.key]||[]).length), 1);
+  const available = ACTIVE_MONTHS.filter(m => months[m.key]?.length);
+  const visible = ACTIVE_MONTHS.filter((m, index) => months[m.key]?.length && macroVisibility[index]).map(m => m.key);
+  if (!visible.length && available.length) {
+    const latest = available.at(-1);
+    macroVisibility[ACTIVE_MONTHS.indexOf(latest)] = true;
+    visible.push(latest.key);
+  }
+  syncMonthButtons('macroToggles', months, visible);
+  const goal = currentMetric === 'protein' ? currentProteinGoal(Object.values(months).flat()) : goals[currentMetric];
   const bounds = metricBounds[currentMetric];
-  chart.data.labels = Array.from({ length: maxLen }, (_, i) => i + 1);
-  chart.data.datasets = [
-    ...ACTIVE_MONTHS.map(m => ({ label: m.label, data: (months[m.key]||[]).map(d => d[currentMetric]), borderColor: m.color, tension:0.3, pointRadius:4, pointHoverRadius:7, fill:false, borderWidth:2 })),
-    { label:`Goal (${goals[currentMetric]}g)`, data:Array(maxLen).fill(goals[currentMetric]), borderColor:'rgba(251,191,36,0.5)', borderDash:[8,4], pointRadius:0, fill:false, borderWidth:2 }
-  ];
-  macroVisibility.forEach((visible, idx) => { chart.data.datasets[idx].hidden = !visible; });
-  chart.options.scales.y.min = bounds.min;
-  chart.options.scales.y.max = bounds.max;
-  chart.options.scales.y.ticks.stepSize = bounds.step;
-  chart.options.onClick = (evt, elements) => {
-    if (!elements.length || elements[0].datasetIndex >= ACTIVE_MONTHS.length) return;
-    const month = monthOrder[elements[0].datasetIndex];
-    const day = months[month][elements[0].index];
-    if (day) openPanel(day.date);
-  };
+  setMonthLines(chart, months, visible, currentMetric, goal, `Goal (${goal}g)`);
+  chart.options.plugins.tooltip.callbacks.label = ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}g`;
+  const values = chart.data.datasets.flatMap(ds => ds.data.map(point => point.y));
+  chart.options.scales.y.min = Math.min(bounds.min, ...values);
+  chart.options.scales.y.max = Math.max(bounds.max, ...values);
+  chart.options.scales.y.ticks.callback = v => `${v}g`;
   chart.update();
 }
 
@@ -1404,8 +1441,9 @@ function updateMacroStackedChart(days) {
 
 function updateDonutCharts(months) {
   ACTIVE_MONTHS.map(m => ['donut' + m.key, m.key]).forEach(([id, month]) => {
-    const chart = Chart.getChart(document.getElementById(id));
+    const chart = allCharts[id];
     const days = months[month];
+    if (!chart || !days?.length) return;
     const pCal = avg(days, 'protein') * 4;
     const cCal = avg(days, 'carbs') * 4;
     const fCal = avg(days, 'fat') * 9;
@@ -1631,6 +1669,7 @@ function updateSleepCharts(days) {
     recoverySubtitle.textContent = compact ? hrvCopy : `${sourceCopy} ${hrvCopy}`;
   }
 
+  if (!document.getElementById('sleepTrendShell').open) return;
   const sleepPerfChart = allCharts.sleepPerfChart;
   sleepPerfChart.data.labels = days.map(d => d.date.slice(5));
   sleepPerfChart.data.datasets[0].data = days.map(d => d.perf);
@@ -1681,6 +1720,10 @@ function updateInsightCharts(days) {
   dowChart.data.datasets[0].backgroundColor = dowAvg.map(v => perfColor(v, 0.8));
   dowChart.update();
 
+}
+
+function updateMoreSleepCharts(days) {
+  const macroDays = getFilteredDays();
   const bedtimeChart = Chart.getChart(document.getElementById('bedtimeSleepScatter'));
   const bedtimePoints = days.map(d => {
     const hour = d.bedtime_hour > 12 ? d.bedtime_hour - 24 : d.bedtime_hour;
@@ -1756,6 +1799,9 @@ function updateStepsChart(days) {
     chart.data.datasets[2].data = [];
     chart.data.datasets[3].data = [];
     chart.$stepDates = [];
+    const count = days.filter(d => getStepForDate(d.date) != null).length;
+    document.getElementById('stepStatCards').innerHTML =
+      `<p class="step-empty">Step data for ${count} of ${days.length} days. Select a range with at least 3 recorded days to see step trends.</p>`;
     chart.update();
     return;
   }
@@ -1857,52 +1903,77 @@ function refreshDashboard() {
   const comparisonCopy = previousDays.length
     ? `compared with ${previousDays.length} prior days from ${compareModeLabel()}`
     : 'no prior period available for this range';
-  const months = monthBuckets(filteredDays);
-  const metricLabels = { protein: 'Daily Protein (g)', carbs: 'Daily Carbs (g)', fat: 'Daily Fat (g)' };
-  document.getElementById('macroChartTitle').textContent = metricLabels[currentMetric];
+  if (activeTab === 'nutrition') nutritionMonths = monthBuckets(filteredDays);
   document.getElementById('headerSubtitle').innerHTML = `${currentRangeLabel()} &nbsp;|&nbsp; ${daysLeftInYearLabel()} &nbsp;|&nbsp; ${filteredDays.length} tracked days &nbsp;|&nbsp; ${filterLabel()} &nbsp;|&nbsp; ${comparisonCopy} &nbsp;|&nbsp; Click any data point for details`;
   renderDataFreshness();
   document.getElementById('controlSummary').textContent = usingFallback
     ? `No entries matched ${filterLabel()} inside this date range, so the dashboard is temporarily showing the full selected range. ${previousDays.length ? `Comparison still uses ${compareModeLabel()}.` : 'No prior period is available.'}${rangeVacation ? ` Vacation tag present: ${rangeVacation.spanText} (${rangeVacation.days} day${rangeVacation.days === 1 ? '' : 's'}), kept separate from baseline-cut maintenance cross-checks.` : ''}`
     : `Showing ${filterLabel()} in the selected range. ${previousDays.length ? `Comparing against ${compareModeLabel()}.` : 'No prior period is available; choose a shorter preset to enable comparisons.'}${rangeVacation ? ` Vacation tag present: ${rangeVacation.spanText} (${rangeVacation.days} day${rangeVacation.days === 1 ? '' : 's'}), kept separate from baseline-cut maintenance cross-checks.` : ''}`;
-  function safe(fn, label) { try { fn(); } catch (e) { console.error(`[Dashboard] ${label} failed:`, e); } }
-  safe(() => renderExecutiveSummary(), 'Executive Summary');
-  safe(() => renderPersonalPlanning(), 'Weekly Plan and Progress Changes');
-  safe(() => renderStatCards(), 'Stat Cards');
-  safe(() => renderHighlights(), 'Highlights');
-  safe(() => renderSleepStatCards(), 'Sleep Stat Cards');
-  safe(() => renderWeeklyReport(), 'Weekly Report');
-  safe(() => renderSleepInsights(), 'Sleep Insights');
-  safe(() => renderHeatmap(), 'Heatmap');
-  if (activeTab === 'explore') {
-    safe(() => renderCorrMatrix(), 'Correlation Matrix');
-    safe(() => renderExploreDiagnostics(), 'Explore Diagnostics');
-  } else {
-    _exploreDirty = true;
+  const open = id => document.getElementById(id).open;
+  try {
+    if (activeTab === 'nutrition' && open('nutritionMoreShell')) prepareDonutCards(nutritionMonths);
+    mountTabCharts(activeTab);
+    attachChartZoomHandlers();
+    if (activeTab === 'overview') {
+      renderExecutiveSummary();
+      if (open('weeklyReportShell')) renderWeeklyReport();
+    } else if (activeTab === 'progress') {
+      if (open('progressHeatmapShell')) renderHeatmap();
+      if (open('progressMonthlyShell')) {
+        renderStatCards();
+        renderHighlights();
+      }
+      updateWeightChart(filteredDays);
+      updateAdjustedWeightViewChart(filteredDays);
+      updateBodyCompChart(filteredDays);
+      if (open('progressGlycogenShell')) updateGlycogenChart(filteredDays);
+      if (open('progressStepsShell')) {
+        updateStepsChart(filteredDays);
+        renderStepsCorrelations(filteredDays);
+      }
+      const bodyCompTitle = document.getElementById('bodyCompChart').closest('.chart-card').querySelector('h3');
+      bodyCompTitle.textContent = compact ? 'DXA Body Composition Estimate' : 'DXA-Anchored Body Composition Estimate (Fat vs Lean Mass)';
+    } else if (activeTab === 'nutrition') {
+      updateCaloriesChart(nutritionMonths);
+      updateWaterfallChart(filteredDays);
+      if (open('nutritionTrendShell')) {
+        updateMacroChart(nutritionMonths);
+        updateAdherenceChart(filteredDays);
+        renderDeficitLagInsight(filteredDays);
+      }
+      if (open('nutritionMoreShell')) {
+        updateMacroStackedChart(filteredDays);
+        updateDonutCharts(nutritionMonths);
+        updateSimpleMonthBars();
+        updateLiftRestChart(filteredDays);
+        updateFoodFreqChart(filteredDays);
+      }
+    } else if (activeTab === 'sleep') {
+      renderSleepStatCards();
+      updateSleepCharts(filteredSleep);
+      if (open('sleepInsightShell')) {
+        renderSleepInsights();
+        updateInsightCharts(filteredSleep);
+      }
+      if (open('sleepMoreShell')) updateMoreSleepCharts(filteredSleep);
+    } else if (activeTab === 'explore') {
+      if (open('exploreScenarioModule')) {
+        refreshScenario();
+        renderPersonalPlanning();
+      }
+      if (open('exploreSuccessfulWeeksModule')) renderSuccessfulWeeks();
+      if (open('exploreCorrModule')) renderCorrMatrix();
+      if (open('exploreTrendModule') || open('exploreAuditModule') || open('exploreFoodModule')) {
+        renderExploreDiagnostics();
+      }
+    }
+    syncControlsFromState();
+  } finally {
+    suppressEventFilter = false;
   }
-  safe(() => updateWeightChart(filteredDays), 'Weight Chart');
-  safe(() => updateAdjustedWeightViewChart(filteredDays), 'Adjusted Weight View');
-  safe(() => updateBodyCompChart(filteredDays), 'Body Comp Chart');
-  safe(() => updateGlycogenChart(filteredDays), 'Glycogen Chart');
-  safe(() => updateCaloriesChart(months), 'Calories Chart');
-  safe(() => updateWaterfallChart(filteredDays), 'Waterfall Chart');
-  safe(() => updateMacroChart(months), 'Macro Chart');
-  safe(() => updateMacroStackedChart(filteredDays), 'Macro Stacked Chart');
-  safe(() => updateDonutCharts(months), 'Donut Charts');
-  safe(() => updateSimpleMonthBars(months), 'Month Bars');
-  safe(() => updateLiftRestChart(filteredDays), 'Lift/Rest Chart');
-  safe(() => updateAdherenceChart(filteredDays), 'Adherence Chart');
-  safe(() => renderDeficitLagInsight(filteredDays), 'Deficit Lag');
-  safe(() => updateStepsChart(filteredDays), 'Steps Chart');
-  safe(() => renderStepsCorrelations(filteredDays), 'Steps Correlations');
-  safe(() => updateFoodFreqChart(filteredDays), 'Food Freq Chart');
-  safe(() => updateSleepCharts(filteredSleep), 'Sleep Charts');
-  safe(() => updateInsightCharts(filteredSleep), 'Insight Charts');
-  const bodyCompTitle = document.querySelector('#bodyCompChart')?.closest('.chart-card')?.querySelector('h3');
-  if (bodyCompTitle) bodyCompTitle.textContent = compact ? 'DXA Body Composition Estimate' : 'DXA-Anchored Body Composition Estimate (Fat vs Lean Mass)';
-  const recoveryTitle = document.querySelector('#recoveryChart')?.closest('.chart-card')?.querySelector('h3');
-  if (recoveryTitle) recoveryTitle.textContent = compact ? '💪 Recovery + HRV' : '💪 Recovery + WHOOP HRV';
-  attachChartZoomHandlers();
+}
+
+function refreshScenario() {
   const scenarioDefaults = getScenarioDefaults(getRangeDays(), getSleepForDaysUnfiltered(getRangeDays()));
   if (!scenarioFormInitialized) {
     setScenarioInputs(scenarioDefaults.current);
@@ -1913,8 +1984,6 @@ function refreshDashboard() {
   }
   syncScenarioPresetButtons();
   runScenarioPlanner();
-  syncControlsFromState();
-  suppressEventFilter = false;
 }
 
 function renderDataFreshness() {
@@ -1961,7 +2030,6 @@ document.title = `Macros/Sleep Dashboard · Build ${PAGE_BUILD_VERSION || BUILD_
 document.getElementById('buildStamp').textContent = PAGE_BUILD_VERSION && PAGE_BUILD_VERSION !== BUILD_VERSION
   ? `Build ${PAGE_BUILD_VERSION} · Data ${BUILD_VERSION}`
   : `Data ${BUILD_VERSION}`;
-attachChartZoomHandlers();
 renderAnnotations();
 syncSettingsForm();
 applyTheme(themePreference);
@@ -1973,7 +2041,7 @@ if (activeRangePreset) {
   rangeEndEl.value = presetRange.end;
 } else {
   if (typeof persistedState.rangeStart === 'number') rangeStartEl.value = persistedState.rangeStart;
-  if (typeof persistedState.rangeEnd === 'number') {
+  if (!persistedState.followLatest && typeof persistedState.rangeEnd === 'number') {
     const persistedEndDate = allDates[persistedState.rangeEnd] || null;
     rangeEndEl.value = persistedEndDate === LEGACY_DEFAULT_RANGE_END ? defaultEndIdx : persistedState.rangeEnd;
   } else {
@@ -1982,29 +2050,26 @@ if (activeRangePreset) {
 }
 if (typeof persistedState.compareMode === 'string') compareMode = persistedState.compareMode;
 if (typeof persistedState.eventFilter === 'string') eventFilter = persistedState.eventFilter;
-if (typeof persistedState.activeTab === 'string') activeTab = persistedState.activeTab;
+activeTab = Object.hasOwn(TAB_CHROME, persistedState.activeTab) ? persistedState.activeTab : 'overview';
 updateRangeLabels();
 applyActiveTab();
-syncResponsiveLayout(true);
-responsiveLayoutInitialized = true;
-document.querySelectorAll('#mobileControlShell, .advanced-shell, .explore-module').forEach(shell => {
-  if (!shell) return;
+syncResponsiveLayout();
+document.querySelectorAll('.mobile-detail-shell, .advanced-shell, .explore-module').forEach(shell => {
+  sectionState.set(shell, shell.open);
   shell.addEventListener('toggle', () => {
-    if (!responsiveLayoutInitialized) return;
-    shell.dataset.userToggled = 'true';
-  });
-});
-document.querySelectorAll('.mobile-detail-shell').forEach(shell => {
-  shell.addEventListener('toggle', () => {
-    if (!responsiveLayoutInitialized) return;
-    shell.dataset.userToggled = 'true';
+    if (sectionState.get(shell) === shell.open) return;
+    sectionState.set(shell, shell.open);
+    if (shell.open && shell.closest('[data-tab-section]')?.dataset.tabSection === activeTab) refreshDashboard();
   });
 });
 let _responsiveRefresh = null;
+let layoutWidth = window.innerWidth;
 window.addEventListener('resize', () => {
+  if (window.innerWidth === layoutWidth) return;
+  layoutWidth = window.innerWidth;
   syncResponsiveLayout();
   clearTimeout(_responsiveRefresh);
-  _responsiveRefresh = setTimeout(() => refreshDashboard(), 120);
+  _responsiveRefresh = setTimeout(refreshDashboard, 120);
 });
 window.addEventListener('scroll', () => {
   document.getElementById('backToTopBtn').classList.toggle('show', window.scrollY > 640);

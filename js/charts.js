@@ -79,7 +79,7 @@ function mobileAwareTooltip(options = {}) {
 function chartDefaults() {
   return {
     responsive: true, maintainAspectRatio: false,
-    animation: { duration: 300 },
+    animation: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? false : { duration: 180 },
     plugins: {
       legend: { display: false },
       tooltip: mobileAwareTooltip(),
@@ -115,8 +115,21 @@ function chartDefaults() {
   };
 }
 
-// Store all charts for crosshair sync
+// A canvas gets its Chart.js instance only on first opening its tab and section.
 const allCharts = {};
+const chartFactories = new Map();
+
+function registerChart(id, factory) {
+  chartFactories.set(id, factory);
+}
+
+function mountTabCharts(tab) {
+  for (const canvas of document.querySelectorAll(`[data-tab-section="${tab}"] canvas`)) {
+    const factory = chartFactories.get(canvas.id);
+    if (!factory || allCharts[canvas.id] || canvas.closest('details:not([open]), [hidden]')) continue;
+    allCharts[canvas.id] = factory(canvas);
+  }
+}
 
 const scenarioGoalMarkerPlugin = {
   id: 'scenarioGoalMarker',
@@ -371,7 +384,7 @@ function vacationHighlightConfig(dateKeys) {
       date: event.date,
       label: event.label,
       color: EVENT_COLORS.supplement,
-      labelColor: 'rgba(217,249,157,0.98)'
+      labelColor: resolvedTheme() === 'light' ? '#3f6212' : '#d9f99d'
     }));
   if (!vacationDays.length && !markers.length) return { enabled: false, ranges: [], markers: [], dateKeys };
   const ranges = contiguousDateRanges(vacationDays)
@@ -385,6 +398,7 @@ function vacationHighlightConfig(dateKeys) {
       start: span.start,
       end: span.end,
       label: span.days === 1 ? 'Vacation' : `Vacation ${span.days}d`,
+      labelColor: resolvedTheme() === 'light' ? '#92400e' : '#ffe8a6',
       color: 'rgba(251,191,36,0.12)',
       accentColor: 'rgba(251,191,36,0.22)',
       innerStripeColor: 'rgba(251,191,36,0.08)',
@@ -400,7 +414,7 @@ function sparklineOptions(color, min = undefined, max = undefined) {
   return {
     responsive: true,
     maintainAspectRatio: false,
-    animation: { duration: 260 },
+    animation: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? false : { duration: 180 },
     plugins: { legend: { display: false }, tooltip: { ...chartDefaults().plugins.tooltip, displayColors: false, callbacks: {} } },
     scales: {
       x: { display: false, grid: { display: false } },
@@ -410,7 +424,7 @@ function sparklineOptions(color, min = undefined, max = undefined) {
   };
 }
 
-allCharts.heroWeightChart = new Chart(document.getElementById('heroWeightChart'), {
+registerChart('heroWeightChart', canvas => new Chart(canvas, {
   type: 'line',
   data: { labels: [], datasets: [
     { label: 'Weight', data: [], borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.14)', fill: true, spanGaps: true, pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 16 },
@@ -432,9 +446,9 @@ allCharts.heroWeightChart = new Chart(document.getElementById('heroWeightChart')
       y: { ...chartDefaults().scales.y, ticks: { ...TICK(), maxTicksLimit: 5, callback: v => `${v} ${weightUnit()}` } }
     }
   }
-});
+}));
 
-allCharts.trendDecompChart = new Chart(document.getElementById('trendDecompChart'), {
+registerChart('trendDecompChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: ['Scale change', 'Deficit-implied', 'Est. fat change', 'Est. non-fat change'],
@@ -461,9 +475,9 @@ allCharts.trendDecompChart = new Chart(document.getElementById('trendDecompChart
       y: { ...chartDefaults().scales.y, ticks: TICK() }
     }
   }
-});
+}));
 
-allCharts.scenarioForecastChart = new Chart(document.getElementById('scenarioForecastChart'), {
+registerChart('scenarioForecastChart', canvas => new Chart(canvas, {
   type: 'line',
   data: { labels: [], datasets: [] },
   options: {
@@ -493,7 +507,7 @@ allCharts.scenarioForecastChart = new Chart(document.getElementById('scenarioFor
     }
   },
   plugins: [scenarioGoalMarkerPlugin]
-});
+}));
 
 // =====================================================================
 // TREND ARROWS & STAT CARDS
@@ -1089,30 +1103,39 @@ function renderForecastStrip(filteredDays, filteredSleep) {
 
   const runwayEl = document.getElementById('yearEndRunway');
   if (runwayEl) {
-    const runway = yearEndBodyFatRunway(getAnalyticsDays(allDays));
+    const deadline = goals.deadline;
+    const runway = deadline ? yearEndBodyFatRunway(getAnalyticsDays(allDays), 15.5, deadline) : null;
+    runwayEl.hidden = !runway;
+    runwayEl.classList.remove('achieved', 'on-track', 'narrow', 'adjustment');
     if (!runway) {
       runwayEl.innerHTML = '';
+    } else if (deadline <= localDateISO() || !runway.daysRemaining) {
+      runwayEl.innerHTML = `<div class="runway-lead">
+        <div class="eyebrow">${runway.targetBfPct}% body fat · ${formatShortDate(deadline)}, ${deadline.slice(0, 4)}</div>
+        <div class="runway-status">${deadline === localDateISO() ? 'Deadline today' : 'Deadline passed'}</div>
+        <div class="runway-status-detail">Choose a new date or clear the deadline in Settings.</div>
+      </div>`;
     } else {
       const statusCopy = {
         achieved: { label: 'Goal reached', detail: `At or below the modeled ${runway.targetBfPct}% target.`, cls: 'achieved' },
         'on-track': { label: 'On track', detail: runway.bufferDays > 0 ? `Projected ${runway.bufferDays} days before the working deadline.` : 'Current pace clears the working deadline.', cls: 'on-track' },
         narrow: { label: 'Narrow margin', detail: 'Current pace is close to the minimum required for the working deadline.', cls: 'narrow' },
-        adjustment: { label: 'Adjustment needed', detail: runway.dailyAdjustment > 0 ? `Create about ${energyLabel(runway.dailyAdjustment)}/day more effective deficit.` : 'The 28-day weight trend is not moving toward the target.', cls: 'adjustment' }
+        adjustment: { label: 'Behind pace', detail: 'The current 28-day trend falls short of this deadline. You can change the date in Settings.', cls: 'adjustment' }
       }[runway.status];
       const actualPace = runway.actualWeeklyLoss == null
         ? 'Need more data'
         : `${runway.actualWeeklyLoss >= 0 ? '−' : '+'}${weightLabel(Math.abs(runway.actualWeeklyLoss), 2)}/wk`;
       const projectedFinish = runway.projectedDate ? formatShortDate(runway.projectedDate) : 'No finish date';
-      const deadlineLabel = formatShortDate(runway.deadline);
-      const finalDeadlineLabel = formatShortDate(runway.finalDeadline);
-      runwayEl.className = `year-end-runway ${statusCopy.cls}`;
+      const deadlineLabel = `${formatShortDate(deadline)}, ${deadline.slice(0, 4)}`;
+      const bufferLabel = runway.finalBufferDays ? ` · ${runway.finalBufferDays}-day buffer to ${formatShortDate(runway.finalDeadline)}` : '';
+      runwayEl.classList.add(statusCopy.cls);
       runwayEl.innerHTML = `
         <div class="runway-lead">
           <div class="eyebrow">${runway.targetBfPct}% working deadline · ${deadlineLabel}</div>
           <div class="runway-status">${statusCopy.label}</div>
           <div class="runway-status-detail">${statusCopy.detail}</div>
-          <div class="runway-days">As of ${formatShortDate(runway.currentWeightDate)}: <strong>${runway.daysRemaining}</strong> days to ${deadlineLabel} · projected ${projectedFinish} · ${runway.finalBufferDays}-day buffer to ${finalDeadlineLabel}</div>
-          <div class="trust-row trust-inline"><span class="trust-pill estimated">Model revised Nov 9</span><span class="trust-pill logged">Changes when data or methodology changes</span></div>
+          <div class="runway-days">As of ${formatShortDate(runway.currentWeightDate)}: <strong>${runway.daysRemaining}</strong> days to ${deadlineLabel} · projected ${projectedFinish}${bufferLabel}</div>
+          <div class="trust-row trust-inline"><span class="trust-pill estimated">Estimated from weight trend</span><span class="trust-pill logged">DXA reference · ${formatShortDate(runway.anchorDate)}</span></div>
         </div>
         <div class="runway-metrics">
           <div class="runway-metric">
@@ -1132,7 +1155,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
           </div>
           <div class="runway-metric">
             <span>Effective intake</span>
-            <strong>${energyLabel(runway.effectiveCalorieTarget)}/day</strong>
+            <strong>${runway.effectiveCalorieTarget > 0 ? energyLabel(runway.effectiveCalorieTarget) + '/day' : 'Unavailable'}</strong>
             <small>includes drinks and logging error · TDEE ~${energyLabel(runway.maintenance)}</small>
           </div>
         </div>
@@ -1198,6 +1221,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
         <div class="tiny">${activityTerms ? `Weekly activity associations (${activityTerms.confidence} confidence): ${activityTerms.stepPer1k >= 0 ? '+' : ''}${activityTerms.stepPer1k} kcal/1k steps · ${activityTerms.liftDay >= 0 ? '+' : ''}${activityTerms.liftDay} lift-day · ${activityTerms.drinkDay >= 0 ? '+' : ''}${activityTerms.drinkDay} drink-day` : 'Weekly activity effects are hidden until the model reaches at least moderate confidence.'}</div>
         <div class="tiny">${tdeeStability ? `Stability: ${tdeeStability.status} · 7-point rolling SD ${energyLabel(tdeeStability.recentSd)} · ${tdeeStability.fullGap >= 0 ? '+' : '−'}${energyLabel(Math.abs(tdeeStability.fullGap))} vs full-range posterior` : 'Stability score will appear once the rolling Bayesian timeline has enough points.'}${baselineExclusions ? ` · baseline-cut fallback excludes ${baselineExclusions.text}` : ''}</div>`;
           }
+          const overallTDEEEnsemble = tdeeEnsembleProfile(analyticsDays);
           return `<div class="value">${energyLabel(tdeeBand.low)}–${energyLabel(tdeeBand.high)}</div>
         <div class="sub">Maintenance likely sits in this band, based on your full-cut weight trend and logged intake.</div>
         <div class="trust-row trust-inline"><span class="trust-pill estimated">Estimated maintenance band</span></div>
@@ -1725,92 +1749,93 @@ function renderSleepInsights() {
 // =====================================================================
 // WEIGHT CHART (enhanced: rolling avg + drink/lift markers + goal annotation)
 // =====================================================================
-const weightPoints = [];
-ACTIVE_MONTHS.forEach(m => {
-  data[m.key].filter(d=>d.weight).forEach(d => weightPoints.push({ x: d.date.slice(5)+' ('+m.label+')', y: d.weight, date: d.date }));
-});
-const weightVals = weightPoints.map(p => p.y);
-const weightRolling = rollingAvg(weightVals, 7);
-const weightDates = weightPoints.map(p => p.date);
+registerChart('weightChart', canvas => {
+  const weightPoints = [];
+  ACTIVE_MONTHS.forEach(m => {
+    data[m.key].filter(d=>d.weight).forEach(d => weightPoints.push({ x: d.date.slice(5)+' ('+m.label+')', y: d.weight, date: d.date }));
+  });
+  const weightVals = weightPoints.map(p => p.y);
+  const weightRolling = rollingAvg(weightVals, 7);
+  const weightDates = weightPoints.map(p => p.date);
 
-// Glycogen-adjusted weight: removes the glycogen+water delta vs. the Jan 6 DXA reference.
-// Interpretation: "what would scale say if you were carrying the same glycogen as Jan 6?"
-// When the line is ABOVE actual weight → you're more depleted now than at reference.
-const glycoAdjWeights = weightPoints.map(p => {
-  const s = glycogenByDate[p.date];
-  if (!s) return null;
-  const delta = s.massLbs - glycogenRefState.massLbs; // positive = carrying more glyco/water now
-  return +( (p.y - delta) ).toFixed(1);
-});
-
-allCharts.weightChart = new Chart(document.getElementById('weightChart'), {
-  type: 'line',
-  data: {
-    labels: weightPoints.map(p=>p.x),
-    datasets: [
-      {
-        label: 'Weight',
-        data: weightVals,
-        borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.08)',
-        pointRadius: weightPoints.map(p => {
-          const isDrink = drinkDates.has(p.date);
-          const isLift = liftDates.has(p.date);
-          return isDrink || isLift ? 7 : 5;
-        }),
-        pointStyle: weightPoints.map(p => drinkDates.has(p.date) ? 'triangle' : liftDates.has(p.date) ? 'rectRot' : 'circle'),
-        pointBackgroundColor: weightPoints.map(p => {
-          if (drinkDates.has(p.date)) return EVENT_COLORS.drink;
-          if (liftDates.has(p.date)) return EVENT_COLORS.lift;
-          return '#34d399';
-        }),
-        tension: 0.3, fill: true, spanGaps: true
-      },
-      {
-        label: '7-day Avg',
-        data: weightRolling,
-        borderColor: 'rgba(251,191,36,0.6)', borderDash: [6,3],
-        pointRadius: 0, tension: 0.4, fill: false, spanGaps: true, borderWidth: 2
-      },
-      // Dataset 2 reserved for trend line (pushed dynamically by updateWeightChart)
-      // Dataset 3 reserved for glyco-adjusted (pushed dynamically by updateWeightChart)
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    onClick: (evt, elements) => {
-      if (!elements.length) return;
-      const el = elements[0];
-      if (el.datasetIndex === 0) openPanel(weightDates[el.index]);
+  // Glycogen-adjusted weight: removes the glycogen+water delta vs. the Jan 6 DXA reference.
+  // Interpretation: "what would scale say if you were carrying the same glycogen as Jan 6?"
+  // When the line is ABOVE actual weight → you're more depleted now than at reference.
+  const glycoAdjWeights = weightPoints.map(p => {
+    const s = glycogenByDate[p.date];
+    if (!s) return null;
+    const delta = s.massLbs - glycogenRefState.massLbs; // positive = carrying more glyco/water now
+    return +( (p.y - delta) ).toFixed(1);
+  });
+  return new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: weightPoints.map(p=>p.x),
+      datasets: [
+        {
+          label: 'Weight',
+          data: weightVals,
+          borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.08)',
+          pointRadius: weightPoints.map(p => {
+            const isDrink = drinkDates.has(p.date);
+            const isLift = liftDates.has(p.date);
+            return isDrink || isLift ? 7 : 5;
+          }),
+          pointStyle: weightPoints.map(p => drinkDates.has(p.date) ? 'triangle' : liftDates.has(p.date) ? 'rectRot' : 'circle'),
+          pointBackgroundColor: weightPoints.map(p => {
+            if (drinkDates.has(p.date)) return EVENT_COLORS.drink;
+            if (liftDates.has(p.date)) return EVENT_COLORS.lift;
+            return '#34d399';
+          }),
+          tension: 0.3, fill: true, spanGaps: true
+        },
+        {
+          label: '7-day Avg',
+          data: weightRolling,
+          borderColor: 'rgba(251,191,36,0.6)', borderDash: [6,3],
+          pointRadius: 0, tension: 0.4, fill: false, spanGaps: true, borderWidth: 2
+        },
+        // Dataset 2 reserved for trend line (pushed dynamically by updateWeightChart)
+        // Dataset 3 reserved for glyco-adjusted (pushed dynamically by updateWeightChart)
+      ]
     },
-    plugins: {
-      ...chartDefaults().plugins,
-      legend: { display: true, labels: { generateLabels: () => [
-        { text: '● Weight', fillStyle:'#34d399', strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '— 7-day avg', fillStyle:'rgba(251,191,36,0.6)', strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '30d expected lane', fillStyle:'rgba(56,189,248,0.18)', strokeStyle:'rgba(56,189,248,0.35)', fontColor:'#94a3b8' },
-        { text: '-- Trend', fillStyle:'rgba(251,113,133,0.6)', strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '-- Glyco-adj (vs Jan 6)', fillStyle:'rgba(192,132,252,0.75)', strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '▲ Drink day', fillStyle:EVENT_COLORS.drink, strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '■ Lift day', fillStyle:EVENT_COLORS.lift, strokeStyle:'transparent', fontColor:'#94a3b8' },
-        { text: '-- Creatine event', fillStyle:EVENT_COLORS.supplement, strokeStyle:'transparent', fontColor:'#94a3b8' },
-      ], color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } },
-      tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
-        label: ctx => {
-          if (ctx.datasetIndex === 0) return ` ${ctx.parsed.y} ${weightUnit()}`;
-          if (ctx.datasetIndex === 1) return ` 7d avg: ${ctx.parsed.y.toFixed(1)} ${weightUnit()}`;
-          const s = glycogenByDate[weightDates[ctx.dataIndex]];
-          return s ? ` Glyco-adj: ${ctx.parsed.y} ${weightUnit()} (glycogen ${s.loadPct}% loaded)` : '';
-        }
-      }}
-    },
-    scales: { x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: 20 } }, y: { ...chartDefaults().scales.y, ticks: { ...TICK(), stepSize: useMetric ? 1 : 2, callback: v => v+' '+weightUnit() } } }
-  }
+    options: {
+      ...chartDefaults(),
+      onClick: (evt, elements) => {
+        if (!elements.length) return;
+        const el = elements[0];
+        if (el.datasetIndex === 0) openPanel(weightDates[el.index]);
+      },
+      plugins: {
+        ...chartDefaults().plugins,
+        legend: { display: true, labels: { generateLabels: () => [
+          { text: '● Weight', fillStyle:'#34d399', strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '— 7-day avg', fillStyle:'rgba(251,191,36,0.6)', strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '30d expected lane', fillStyle:'rgba(56,189,248,0.18)', strokeStyle:'rgba(56,189,248,0.35)', fontColor:'#94a3b8' },
+          { text: '-- Trend', fillStyle:'rgba(251,113,133,0.6)', strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '-- Glyco-adj (vs Jan 6)', fillStyle:'rgba(192,132,252,0.75)', strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '▲ Drink day', fillStyle:EVENT_COLORS.drink, strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '■ Lift day', fillStyle:EVENT_COLORS.lift, strokeStyle:'transparent', fontColor:'#94a3b8' },
+          { text: '-- Creatine event', fillStyle:EVENT_COLORS.supplement, strokeStyle:'transparent', fontColor:'#94a3b8' },
+        ], color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } },
+        tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
+          label: ctx => {
+            if (ctx.datasetIndex === 0) return ` ${ctx.parsed.y} ${weightUnit()}`;
+            if (ctx.datasetIndex === 1) return ` 7d avg: ${ctx.parsed.y.toFixed(1)} ${weightUnit()}`;
+            const s = glycogenByDate[weightDates[ctx.dataIndex]];
+            return s ? ` Glyco-adj: ${ctx.parsed.y} ${weightUnit()} (glycogen ${s.loadPct}% loaded)` : '';
+          }
+        }}
+      },
+      scales: { x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: 20 } }, y: { ...chartDefaults().scales.y, ticks: { ...TICK(), stepSize: useMetric ? 1 : 2, callback: v => v+' '+weightUnit() } } }
+    }
+  });
 });
 
 // =====================================================================
 // ACTUAL VS GLYCOGEN-ADJUSTED WEIGHT
 // =====================================================================
-(() => {
+registerChart('gpWeightChart', () => {
   const gpEl = document.getElementById('gpWeightChart');
   const rowEl = document.getElementById('gpWeightChartRow');
   if (!gpEl) return;
@@ -1839,7 +1864,7 @@ allCharts.weightChart = new Chart(document.getElementById('weightChart'), {
   const deltas = adjustedPoints.map(p => p.delta);
   const wBounds = calcAxisBounds([...actual, ...adjusted].filter(v => v != null), 2);
 
-  allCharts.gpWeightChart = new Chart(gpEl, {
+  const chart = new Chart(gpEl, {
     type: 'line',
     data: {
       labels,
@@ -1931,138 +1956,140 @@ allCharts.weightChart = new Chart(document.getElementById('weightChart'), {
       }
     }
   });
-})();
+  return chart;
+});
 
 // =====================================================================
 // BODY COMPOSITION
 // =====================================================================
-const bodyComp = bodyCompEstimate();
-
-allCharts.bodyCompChart = new Chart(document.getElementById('bodyCompChart'), {
-  type: 'line',
-  data: {
-    labels: bodyComp.map(d => d.date.slice(5)),
-    datasets: [
-      {
-        label: 'Estimated Fat Range Upper',
-        data: bodyComp.map(d => d.measured ? null : +d.fatHigh.toFixed(1)),
-        borderColor: 'rgba(248,113,113,0)',
-        backgroundColor: 'rgba(248,113,113,0.08)',
-        pointRadius: 0,
-        pointHoverRadius: 0,
-        pointHitRadius: 0,
-        borderWidth: 0,
-        fill: false,
-        yAxisID: 'y'
-      },
-      {
-        label: 'Estimated Fat Range Lower',
-        data: bodyComp.map(d => d.measured ? null : +d.fatLow.toFixed(1)),
-        borderColor: 'rgba(248,113,113,0)',
-        backgroundColor: 'rgba(248,113,113,0.08)',
-        pointRadius: 0,
-        pointHoverRadius: 0,
-        pointHitRadius: 0,
-        borderWidth: 0,
-        fill: '-1',
-        yAxisID: 'y'
-      },
-      {
-        label: 'Est. Fat Mass',
-        data: bodyComp.map(d => +d.fat.toFixed(1)),
-        borderColor: '#f87171', backgroundColor: 'rgba(248,113,113,0.15)',
-        pointRadius: bodyComp.map(d => d.measured ? 0 : 4), pointHoverRadius: 7, tension: 0.3, fill: true, borderWidth: 2.5,
-        yAxisID: 'y'
-      },
-      {
-        label: 'Est. Lean Mass',
-        data: bodyComp.map(d => +d.lean.toFixed(1)),
-        borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.08)',
-        pointRadius: bodyComp.map(d => d.measured ? 0 : 3), tension: 0.3, fill: true, borderWidth: 2,
-        yAxisID: 'y2'
-      },
-      {
-        label: 'Measured DXA Fat',
-        data: bodyComp.map(d => d.measured ? +d.fat.toFixed(1) : null),
-        borderColor: '#f87171', backgroundColor: '#fff7ed', pointBackgroundColor: '#fff7ed',
-        pointBorderColor: '#f87171', pointBorderWidth: 2, pointRadius: 7, pointHoverRadius: 8, showLine: false,
-        yAxisID: 'y'
-      },
-      {
-        label: 'Measured DXA Lean',
-        data: bodyComp.map(d => d.measured ? +d.lean.toFixed(1) : null),
-        borderColor: '#f59e0b', backgroundColor: '#fef3c7', pointBackgroundColor: '#fef3c7',
-        pointBorderColor: '#f59e0b', pointBorderWidth: 2, pointRadius: 7, pointHoverRadius: 8, showLine: false,
-        yAxisID: 'y2'
-      },
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    interaction: { mode: 'index', intersect: false, axis: 'x' },
-    plugins: { ...chartDefaults().plugins,
-      rangeHighlights: vacationHighlightConfig(bodyComp.map(d => d.date)),
-      legend: {
-        display: true,
-        labels: {
-          color:'#94a3b8',
-          font:{size:11},
-          boxWidth:10,
-          padding:14,
-          filter: item => !['Estimated Fat Range Upper', 'Estimated Fat Range Lower'].includes(item.text)
-        }
-      },
-      tooltip: { ...chartDefaults().plugins.tooltip, filter: ctx => ![0, 1].includes(ctx.datasetIndex), callbacks: {
-        title: ctx => bodyComp[ctx[0].dataIndex].date,
-        label: ctx => {
-          const d = bodyComp[ctx.dataIndex];
-          if (ctx.datasetIndex === 2) return ` Est. fat: ${weightLabel(d.fat)} (~${d.bodyFatPct.toFixed(1)}% BF)`;
-          if (ctx.datasetIndex === 3) return ` Est. lean: ${weightLabel(d.lean)}`;
-          if (ctx.datasetIndex === 4) return ` Measured fat: ${weightLabel(d.fat)} (~${d.bodyFatPct.toFixed(1)}% BF)`;
-          return ` Measured lean: ${weightLabel(d.lean)}`;
+registerChart('bodyCompChart', canvas => {
+  const bodyComp = bodyCompEstimate();
+  return new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: bodyComp.map(d => d.date.slice(5)),
+      datasets: [
+        {
+          label: 'Estimated Fat Range Upper',
+          data: bodyComp.map(d => d.measured ? null : +d.fatHigh.toFixed(1)),
+          borderColor: 'rgba(248,113,113,0)',
+          backgroundColor: 'rgba(248,113,113,0.08)',
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          pointHitRadius: 0,
+          borderWidth: 0,
+          fill: false,
+          yAxisID: 'y'
         },
-        afterBody: ctx => {
-          const d = bodyComp[ctx[0].dataIndex];
-          if (!d) return [];
-          const gs = glycogenByDate[d.date];
-          const glycoNote = gs ? `  Glycogen: ${gs.loadPct}% loaded (~${gs.glycogenG}g, +${gs.waterG}g water)` : '';
-          if (d.measured) {
-            const refLoad = glycogenRefState.loadPct;
-            const scanDelta = gs ? (gs.loadPct - refLoad).toFixed(1) : null;
-            const deltaNote = scanDelta !== null ? `  vs Jan 6 reference: ${scanDelta > 0 ? '+' : ''}${scanDelta}% glycogen load` : '';
-            return [`  DXA measured point on ${d.scanLabel || d.date}`, `  Total: ${weightLabel(d.weight)}`, glycoNote, deltaNote].filter(Boolean);
-          }
-          return [
-            `  Estimated from dynamic DXA model`,
-            bodyCompCreatineNote(d),
-            `  Likely BF range: ${d.bodyFatPctLow.toFixed(1)}%–${d.bodyFatPctHigh.toFixed(1)}%`,
-            `  Total: ${weightLabel(d.weight)}`,
-            glycoNote
-          ].filter(Boolean);
-        }
-      }}
+        {
+          label: 'Estimated Fat Range Lower',
+          data: bodyComp.map(d => d.measured ? null : +d.fatLow.toFixed(1)),
+          borderColor: 'rgba(248,113,113,0)',
+          backgroundColor: 'rgba(248,113,113,0.08)',
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          pointHitRadius: 0,
+          borderWidth: 0,
+          fill: '-1',
+          yAxisID: 'y'
+        },
+        {
+          label: 'Est. Fat Mass',
+          data: bodyComp.map(d => +d.fat.toFixed(1)),
+          borderColor: '#f87171', backgroundColor: 'rgba(248,113,113,0.15)',
+          pointRadius: bodyComp.map(d => d.measured ? 0 : 4), pointHoverRadius: 7, tension: 0.3, fill: true, borderWidth: 2.5,
+          yAxisID: 'y'
+        },
+        {
+          label: 'Est. Lean Mass',
+          data: bodyComp.map(d => +d.lean.toFixed(1)),
+          borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.08)',
+          pointRadius: bodyComp.map(d => d.measured ? 0 : 3), tension: 0.3, fill: true, borderWidth: 2,
+          yAxisID: 'y2'
+        },
+        {
+          label: 'Measured DXA Fat',
+          data: bodyComp.map(d => d.measured ? +d.fat.toFixed(1) : null),
+          borderColor: '#f87171', backgroundColor: '#fff7ed', pointBackgroundColor: '#fff7ed',
+          pointBorderColor: '#f87171', pointBorderWidth: 2, pointRadius: 7, pointHoverRadius: 8, showLine: false,
+          yAxisID: 'y'
+        },
+        {
+          label: 'Measured DXA Lean',
+          data: bodyComp.map(d => d.measured ? +d.lean.toFixed(1) : null),
+          borderColor: '#f59e0b', backgroundColor: '#fef3c7', pointBackgroundColor: '#fef3c7',
+          pointBorderColor: '#f59e0b', pointBorderWidth: 2, pointRadius: 7, pointHoverRadius: 8, showLine: false,
+          yAxisID: 'y2'
+        },
+      ]
     },
-    scales: {
-      x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:16} },
-      y: {
-        ...chartDefaults().scales.y, position: 'left',
-        title: { display:true, text:`Fat Mass (${weightUnit()})`, color:'#f87171', font:{size:10} },
-        ticks: { ...TICK(), callback: v => v + ' ' + weightUnit() }
+    options: {
+      ...chartDefaults(),
+      interaction: { mode: 'index', intersect: false, axis: 'x' },
+      plugins: { ...chartDefaults().plugins,
+        rangeHighlights: vacationHighlightConfig(bodyComp.map(d => d.date)),
+        legend: {
+          display: true,
+          labels: {
+            color:'#94a3b8',
+            font:{size:11},
+            boxWidth:10,
+            padding:14,
+            filter: item => !['Estimated Fat Range Upper', 'Estimated Fat Range Lower'].includes(item.text)
+          }
+        },
+        tooltip: { ...chartDefaults().plugins.tooltip, filter: ctx => ![0, 1].includes(ctx.datasetIndex), callbacks: {
+          title: ctx => bodyComp[ctx[0].dataIndex].date,
+          label: ctx => {
+            const d = bodyComp[ctx.dataIndex];
+            if (ctx.datasetIndex === 2) return ` Est. fat: ${weightLabel(d.fat)} (~${d.bodyFatPct.toFixed(1)}% BF)`;
+            if (ctx.datasetIndex === 3) return ` Est. lean: ${weightLabel(d.lean)}`;
+            if (ctx.datasetIndex === 4) return ` Measured fat: ${weightLabel(d.fat)} (~${d.bodyFatPct.toFixed(1)}% BF)`;
+            return ` Measured lean: ${weightLabel(d.lean)}`;
+          },
+          afterBody: ctx => {
+            const d = bodyComp[ctx[0].dataIndex];
+            if (!d) return [];
+            const gs = glycogenByDate[d.date];
+            const glycoNote = gs ? `  Glycogen: ${gs.loadPct}% loaded (~${gs.glycogenG}g, +${gs.waterG}g water)` : '';
+            if (d.measured) {
+              const refLoad = glycogenRefState.loadPct;
+              const scanDelta = gs ? (gs.loadPct - refLoad).toFixed(1) : null;
+              const deltaNote = scanDelta !== null ? `  vs Jan 6 reference: ${scanDelta > 0 ? '+' : ''}${scanDelta}% glycogen load` : '';
+              return [`  DXA measured point on ${d.scanLabel || d.date}`, `  Total: ${weightLabel(d.weight)}`, glycoNote, deltaNote].filter(Boolean);
+            }
+            return [
+              `  Estimated from dynamic DXA model`,
+              bodyCompCreatineNote(d),
+              `  Likely BF range: ${d.bodyFatPctLow.toFixed(1)}%–${d.bodyFatPctHigh.toFixed(1)}%`,
+              `  Total: ${weightLabel(d.weight)}`,
+              glycoNote
+            ].filter(Boolean);
+          }
+        }}
       },
-      y2: {
-        ...chartDefaults().scales.y, position: 'right',
-        title: { display:true, text:`Lean Mass (${weightUnit()})`, color:'#f59e0b', font:{size:10} },
-        ticks: { ...TICK(), callback: v => v + ' ' + weightUnit() },
-        grid: { drawOnChartArea: false }
+      scales: {
+        x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:16} },
+        y: {
+          ...chartDefaults().scales.y, position: 'left',
+          title: { display:true, text:`Fat Mass (${weightUnit()})`, color:'#f87171', font:{size:10} },
+          ticks: { ...TICK(), callback: v => v + ' ' + weightUnit() }
+        },
+        y2: {
+          ...chartDefaults().scales.y, position: 'right',
+          title: { display:true, text:`Lean Mass (${weightUnit()})`, color:'#f59e0b', font:{size:10} },
+          ticks: { ...TICK(), callback: v => v + ' ' + weightUnit() },
+          grid: { drawOnChartArea: false }
+        }
       }
     }
-  }
+  });
 });
 
 // =====================================================================
 // GLYCOGEN LOAD CHART
 // =====================================================================
-(() => {
+registerChart('glycogenChart', () => {
   const el = document.getElementById('glycogenChart');
   if (!el || !glycogenStates.length) return;
 
@@ -2077,7 +2104,7 @@ allCharts.bodyCompChart = new Chart(document.getElementById('bodyCompChart'), {
   const dxaDates = DXA_SCANS.map(scan => scan.date);
   const dxaLabels = Object.fromEntries(DXA_SCANS.map(scan => [scan.date, `DXA ${formatShortDate(scan.date)}`]));
 
-  allCharts.glycogenChart = new Chart(el, {
+  const chart = new Chart(el, {
     type: 'line',
     data: {
       labels: glycogenStates.map(s => s.date.slice(5)),
@@ -2154,56 +2181,38 @@ allCharts.bodyCompChart = new Chart(document.getElementById('bodyCompChart'), {
       <span>Difference: <strong>${sign}${lbsDiff} lbs</strong> — estimated glycogen/water artifact between scans</span>
       <span style="color:var(--col-green)">Glycogen-corrected lean mass on Apr 8: ~<strong>${(DXA_SCAN.leanMass - parseFloat(lbsDiff)).toFixed(1)} lbs</strong></span>`;
   }
-})();
+  return chart;
+});
 
 // =====================================================================
 // CALORIES CHART (enhanced: goal line + rolling avg)
 // =====================================================================
-const monthOrder = ACTIVE_MONTHS.map(m => m.key);
-let calVisibility = Array.isArray(persistedState.calVisibility) && persistedState.calVisibility.length === ACTIVE_MONTHS.length ? persistedState.calVisibility : Array(ACTIVE_MONTHS.length).fill(true);
+let calorieMode = persistedState.calorieMode || 'latest';
+let chosenMonths = Array.isArray(persistedState.chosenMonths) ? persistedState.chosenMonths : [];
 
-function makeCalDatasets() {
-  const ds = ACTIVE_MONTHS.map(m => ({
-    label: m.label,
-    data: data[m.key].map(d => ({ x: parseInt(d.date.slice(8), 10), y: d.calories })),
-    borderColor: m.color,
-    backgroundColor: m.bg,
-    tension: 0.3, pointRadius: 4, pointHoverRadius: 7, fill: false
-  }));
-  ds.push({
-    label: `Target (${goals.calories})`,
-    data: Array.from({ length: 31 }, (_, i) => ({ x: i + 1, y: goals.calories })),
-    borderColor: 'rgba(251,191,36,0.5)', borderDash: [8,4], pointRadius: 0, fill: false, borderWidth: 2
-  });
-  return ds;
+function monthLineChart(canvas) {
+  const options = chartDefaults();
+  options.scales.x.type = 'linear';
+  options.scales.x.title = { display: true, text: 'Day of month', color: TICK().color, font: { size: 11 } };
+  options.scales.x.ticks.precision = 0;
+  options.scales.x.ticks.maxTicksLimit = isMobileChartViewport() ? 8 : 16;
+  options.plugins.tooltip.callbacks.title = points => points[0]?.raw?.date || `Day ${points[0]?.parsed.x}`;
+  options.onClick = (event, elements, chart) => {
+    const point = elements[0];
+    if (!point) return;
+    const date = chart.data.datasets[point.datasetIndex].data[point.index]?.date;
+    if (date) openPanel(date);
+  };
+  return new Chart(canvas, { type: 'line', data: { datasets: [] }, options });
 }
-
-allCharts.caloriesChart = new Chart(document.getElementById('caloriesChart'), {
-  type: 'line',
-  data: { datasets: makeCalDatasets() },
-  options: {
-    ...chartDefaults(),
-    onClick: (evt, elements) => { if (elements.length && elements[0].datasetIndex < ACTIVE_MONTHS.length) { const el = elements[0]; const mo = monthOrder[el.datasetIndex]; if (data[mo] && data[mo][el.index]) openPanel(data[mo][el.index].date); } },
-    plugins: { ...chartDefaults().plugins, legend: { display: true, labels: { color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
-      title: ctx => {
-        const point = ctx[0];
-        if (!point || point.datasetIndex >= ACTIVE_MONTHS.length) return `Day ${point?.parsed?.x ?? ''}`;
-        const month = monthOrder[point.datasetIndex];
-        return data[month]?.[point.dataIndex]?.date || `Day ${point.parsed.x}`;
-      },
-      label: ctx => ` ${ctx.dataset.label}: ${energyLabel(ctx.parsed.y)}`
-    } } },
-    scales: { x: { ...chartDefaults().scales.x, type: 'linear', min: 1, max: 31, title:{display:true,text:'Day of Month',color:'#64748b',font:{size:11}}, ticks:{...TICK(), stepSize: 1, precision: 0} }, y: { ...chartDefaults().scales.y, min: 1000, max: 3600, ticks: { ...TICK(), stepSize: 250, callback: v => v.toLocaleString()+' kcal' } } }
-  }
-});
+registerChart('caloriesChart', monthLineChart);
 
 // =====================================================================
 // WATERFALL DEFICIT
 // =====================================================================
 // updateWaterfallChart fills the selected period from the same balance as Overview.
-const overallTDEEEnsemble = tdeeEnsembleProfile(getAnalyticsDays());
 
-allCharts.waterfallChart = new Chart(document.getElementById('waterfallChart'), {
+registerChart('waterfallChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: [],
@@ -2236,70 +2245,32 @@ allCharts.waterfallChart = new Chart(document.getElementById('waterfallChart'), 
       y2: { ...chartDefaults().scales.y, position:'right', title:{display:true,text:`Daily (${energyUnit()})`,color:'#64748b',font:{size:10}}, ticks:{...TICK(),callback:v=>(v>0?'+':'')+v}, grid:{drawOnChartArea:false} }
     }
   }
-});
+}));
 
 // =====================================================================
 // COMBINED MACRO CHART (enhanced)
 // =====================================================================
-let currentMetric = persistedState.currentMetric || 'protein';
+let currentMetric = ['protein', 'carbs', 'fat'].includes(persistedState.currentMetric) ? persistedState.currentMetric : 'protein';
 let macroVisibility = Array.isArray(persistedState.macroVisibility) && persistedState.macroVisibility.length === ACTIVE_MONTHS.length ? persistedState.macroVisibility : Array(ACTIVE_MONTHS.length).fill(true);
 const metricBounds = { protein:{min:80,max:250,step:20}, carbs:{min:40,max:310,step:30}, fat:{min:10,max:160,step:15} };
 
-const macroDatasets = () => {
-  const ds = ACTIVE_MONTHS.map(m => ({
-    label: m.label,
-    data: data[m.key].map(d => d[currentMetric]),
-    borderColor: m.color,
-    tension: 0.3, pointRadius: 4, pointHoverRadius: 7, fill: false, borderWidth: 2
-  }));
-  const goalVal = goals[currentMetric];
-  if (goalVal) {
-    const maxLen = Math.max(...ACTIVE_MONTHS.map(m => data[m.key].length), 1);
-    ds.push({ label:`Goal (${goalVal}g)`, data:Array(maxLen).fill(goalVal), borderColor:'rgba(251,191,36,0.5)', borderDash:[8,4], pointRadius:0, fill:false, borderWidth:2 });
-  }
-  return ds;
-};
+registerChart('macroChart', monthLineChart);
 
-const macroMaxLabels = Math.max(...ACTIVE_MONTHS.map(m => data[m.key].length), 1);
-allCharts.macroChart = new Chart(document.getElementById('macroChart'), {
-  type: 'line',
-  data: { labels: Array.from({length:macroMaxLabels},(_,i)=>i+1), datasets: macroDatasets() },
-  options: {
-    ...chartDefaults(),
-    onClick: (evt, elements) => { if (elements.length && elements[0].datasetIndex < ACTIVE_MONTHS.length) { const el = elements[0]; const mo = monthOrder[el.datasetIndex]; if(data[mo] && data[mo][el.index]) openPanel(data[mo][el.index].date); } },
-    plugins: { ...chartDefaults().plugins, legend: { display: true, labels: { color:'#94a3b8', font:{size:11}, boxWidth:10, padding:16 } }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}g` } } },
-    scales: { x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:10} }, y: { ...chartDefaults().scales.y, min: metricBounds.protein.min, max: metricBounds.protein.max, ticks:{...TICK(), stepSize: metricBounds.protein.step, callback:v=>v+'g'} } }
-  }
-});
-
-// Metric tab switching
 document.querySelectorAll('.mtab[data-metric]').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.mtab[data-metric]').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
     currentMetric = btn.dataset.metric;
-    const labels = { protein:'Daily Protein (g)', carbs:'Daily Carbs (g)', fat:'Daily Fat (g)' };
-    document.getElementById('macroChartTitle').textContent = labels[currentMetric];
-    const bounds = metricBounds[currentMetric];
-    allCharts.macroChart.options.scales.y.min = bounds.min;
-    allCharts.macroChart.options.scales.y.max = bounds.max;
-    allCharts.macroChart.options.scales.y.ticks.stepSize = bounds.step;
-    refreshDashboard();
+    updateMacroChart(nutritionMonths);
+    syncControlsFromState();
     persistUiState();
   });
 });
 
-// Month toggle buttons
-document.querySelectorAll('.mtoggle').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const chartName = btn.dataset.chart;
-    const idx = parseInt(btn.dataset.idx);
-    const visArr = chartName === 'calories' ? calVisibility : macroVisibility;
-    visArr[idx] = !visArr[idx];
-    btn.classList.toggle('off', !visArr[idx]);
-    refreshDashboard();
-    persistUiState();
-  });
+document.getElementById('calModes').addEventListener('click', event => {
+  const btn = event.target.closest('button[data-mode]');
+  if (!btn) return;
+  calorieMode = btn.dataset.mode;
+  updateCaloriesChart(nutritionMonths);
+  persistUiState();
 });
 
 // =====================================================================
@@ -2324,79 +2295,80 @@ function macroSplitForDay(day) {
   };
 }
 
-const macroSplitDays = allDays.map(macroSplitForDay);
-allCharts.macroStackedChart = new Chart(document.getElementById('macroStackedChart'), {
-  type: 'line',
-  data: {
-    labels: allDays.map(d => d.date.slice(5)),
-    datasets: [
-      { label:'Protein (%)', data: macroSplitDays.map(d => d.proteinPct), backgroundColor:'rgba(99,102,241,0.08)', borderColor:'#6366f1', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
-      { label:'Carbs (%)', data: macroSplitDays.map(d => d.carbsPct), backgroundColor:'rgba(56,189,248,0.08)', borderColor:'#38bdf8', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
-      { label:'Fat (%)', data: macroSplitDays.map(d => d.fatPct), backgroundColor:'rgba(249,115,22,0.08)', borderColor:'#f97316', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    plugins: {
-      ...chartDefaults().plugins,
-      rangeHighlights: vacationHighlightConfig(macroTimelineDateKeys),
-      legend: { display:true, labels:{color:'#94a3b8',font:{size:11},boxWidth:10,padding:14} },
-      tooltip: {
-        mode:'index',
-        ...chartDefaults().plugins.tooltip,
-        callbacks:{
-          title: ctx => allDays[ctx[0].dataIndex]?.date || '',
-          label: ctx => {
-            const split = macroSplitDays[ctx.dataIndex];
-            if (!split) return '';
-            if (ctx.datasetIndex === 0) return ` Protein: ${split.proteinPct}% (${energyLabel(split.proteinKcal)})`;
-            if (ctx.datasetIndex === 1) return ` Carbs: ${split.carbsPct}% (${energyLabel(split.carbsKcal)})`;
-            return ` Fat: ${split.fatPct}% (${energyLabel(split.fatKcal)})`;
-          },
-          afterBody: ctx => {
-            const split = macroSplitDays[ctx[0].dataIndex];
-            return split ? [` Total from macros: ${energyLabel(split.totalKcal)}`] : [];
+registerChart('macroStackedChart', canvas => {
+  const macroSplitDays = allDays.map(macroSplitForDay);
+  return new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: allDays.map(d => d.date.slice(5)),
+      datasets: [
+        { label:'Protein (%)', data: macroSplitDays.map(d => d.proteinPct), backgroundColor:'rgba(99,102,241,0.08)', borderColor:'#6366f1', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
+        { label:'Carbs (%)', data: macroSplitDays.map(d => d.carbsPct), backgroundColor:'rgba(56,189,248,0.08)', borderColor:'#38bdf8', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
+        { label:'Fat (%)', data: macroSplitDays.map(d => d.fatPct), backgroundColor:'rgba(249,115,22,0.08)', borderColor:'#f97316', fill:false, tension:0.3, pointRadius:0, borderWidth:3 },
+      ]
+    },
+    options: {
+      ...chartDefaults(),
+      plugins: {
+        ...chartDefaults().plugins,
+        rangeHighlights: vacationHighlightConfig(macroTimelineDateKeys),
+        legend: { display:true, labels:{color:'#94a3b8',font:{size:11},boxWidth:10,padding:14} },
+        tooltip: {
+          mode:'index',
+          ...chartDefaults().plugins.tooltip,
+          callbacks:{
+            title: ctx => allDays[ctx[0].dataIndex]?.date || '',
+            label: ctx => {
+              const split = macroSplitDays[ctx.dataIndex];
+              if (!split) return '';
+              if (ctx.datasetIndex === 0) return ` Protein: ${split.proteinPct}% (${energyLabel(split.proteinKcal)})`;
+              if (ctx.datasetIndex === 1) return ` Carbs: ${split.carbsPct}% (${energyLabel(split.carbsKcal)})`;
+              return ` Fat: ${split.fatPct}% (${energyLabel(split.fatKcal)})`;
+            },
+            afterBody: ctx => {
+              const split = macroSplitDays[ctx[0].dataIndex];
+              return split ? [` Total from macros: ${energyLabel(split.totalKcal)}`] : [];
+            }
           }
         }
+      },
+      scales: {
+        x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} },
+        y: { ...chartDefaults().scales.y, min:0, max:100, ticks:{...TICK(),stepSize:10,callback:v=>v+'%'} }
       }
-    },
-    scales: {
-      x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} },
-      y: { ...chartDefaults().scales.y, min:0, max:100, ticks:{...TICK(),stepSize:10,callback:v=>v+'%'} }
     }
-  }
+  });
 });
 
 // =====================================================================
 // DONUT CHARTS
 // =====================================================================
-function donutChart(id, month) {
-  const d = data[month];
-  const p = avg(d,'protein'), c = avg(d,'carbs'), f = avg(d,'fat');
-  const pCal = p*4, cCal = c*4, fCal = f*9, total = pCal+cCal+fCal;
-  new Chart(document.getElementById(id), {
-    type: 'doughnut',
-    data: {
-      labels: [`Protein (${(pCal/total*100).toFixed(0)}%)`, `Carbs (${(cCal/total*100).toFixed(0)}%)`, `Fat (${(fCal/total*100).toFixed(0)}%)`],
-      datasets: [{ data: [pCal,cCal,fCal], backgroundColor: ['#6366f1','#38bdf8','#f97316'], borderWidth:0, hoverOffset:8 }]
-    },
-    options: { responsive:true, animation:{duration:400}, plugins: { legend: { display:true, position:'bottom', labels:{color:'#94a3b8',font:{size:11},padding:10} }, tooltip: { backgroundColor:'#1e2535', titleColor:'#e2e8f0', bodyColor:'#94a3b8', callbacks: { label: ctx => ` ${ctx.label}: ${energyLabel(ctx.parsed)}` } } }, cutout:'65%' }
-  });
-}
-// Dynamically generate donut chart cards for every active month
-(function initDonutCharts() {
+function prepareDonutCards(months) {
   const container = document.getElementById('donutChartsContainer');
-  if (!container) return;
-  container.innerHTML = '';
-  ACTIVE_MONTHS.forEach(m => {
-    const canvasId = 'donut' + m.key;
+  for (const month of ACTIVE_MONTHS) {
+    const id = 'donut' + month.key;
+    const visible = !!months[month.key]?.length;
+    const existing = document.getElementById(id);
+    if (existing) {
+      existing.closest('.chart-card').hidden = !visible;
+      continue;
+    }
+    if (!visible) continue;
     const card = document.createElement('div');
     card.className = 'chart-card';
-    card.innerHTML = `<div class="card-header"><h3>${m.longLabel} — macro split</h3></div><div class="chart-wrapper medium"><canvas id="${canvasId}"></canvas></div>`;
+    card.style.order = ACTIVE_MONTHS.indexOf(month);
+    card.innerHTML = `<div class="card-header"><h3>${month.longLabel} — macro split</h3></div><div class="chart-wrapper medium"><canvas id="${id}"></canvas></div>`;
     container.appendChild(card);
-    donutChart(canvasId, m.key);
-  });
-})();
+    registerChart(id, canvas => new Chart(canvas, {
+      type: 'doughnut',
+      data: { labels: [], datasets: [{ data: [], backgroundColor: ['#6366f1','#38bdf8','#f97316'], borderWidth: 0, hoverOffset: 6 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '65%', plugins: {
+        legend: { display: true, position: 'bottom', labels: { color: TICK().color, font: {size: 11}, padding: 10 } },
+        tooltip: { callbacks: {} }
+      }}
+    }));
+  }
+}
 
 // Dynamically generate month toggle buttons for calories + macro charts
 (function initMonthToggles() {
@@ -2411,8 +2383,23 @@ function donutChart(id, month) {
       btn.dataset.chart = chartName;
       btn.dataset.idx = idx;
       btn.textContent = m.label;
-      btn.style.color = m.color;
-      btn.style.borderColor = m.color;
+      btn.style.setProperty('--month-color', m.color);
+      btn.addEventListener('click', () => {
+        const selected = [...container.querySelectorAll('button[aria-pressed="true"]')];
+        if (selected.length === 1 && selected[0] === btn) return;
+        const next = new Set(selected.map(button => Number(button.dataset.idx)));
+        if (next.has(idx)) next.delete(idx);
+        else next.add(idx);
+        if (chartName === 'calories') {
+          calorieMode = 'custom';
+          chosenMonths = Array.from(next, index => ACTIVE_MONTHS[index].key);
+          updateCaloriesChart(nutritionMonths);
+        } else {
+          macroVisibility[idx] = next.has(idx);
+          updateMacroChart(nutritionMonths);
+        }
+        persistUiState();
+      });
       container.appendChild(btn);
     });
   });
@@ -2422,23 +2409,23 @@ function donutChart(id, month) {
 // LIFTING & DRINKS CHARTS
 // =====================================================================
 const activityMonthBuckets = calendarActivityMonthBuckets();
-new Chart(document.getElementById('liftingChart'), {
+registerChart('liftingChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: ACTIVE_MONTHS.map(m => m.longLabel),
     datasets: [{ data: ACTIVE_MONTHS.map(m => liftDayCount(activityMonthBuckets[m.key] || [])), backgroundColor: ACTIVE_MONTHS.map(m => m.color), borderRadius:6, borderSkipped:false }]
   },
   options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y} lifting sessions` } } }, scales: { x: { ...chartDefaults().scales.x }, y: { ...chartDefaults().scales.y, beginAtZero:true, ticks:{...TICK(),stepSize:2} } } }
-});
+}));
 
-new Chart(document.getElementById('drinksChart'), {
+registerChart('drinksChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: ACTIVE_MONTHS.map(m => m.longLabel),
     datasets: [{ data: ACTIVE_MONTHS.map(m => drinkDayCount(activityMonthBuckets[m.key] || [])), backgroundColor: ACTIVE_MONTHS.map(m => m.color + '99'), borderRadius:6, borderSkipped:false }]
   },
   options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y} drink days` } } }, scales: { x: { ...chartDefaults().scales.x }, y: { ...chartDefaults().scales.y, beginAtZero:true, ticks:{...TICK(),stepSize:1} } } }
-});
+}));
 
 // LIFT VS REST DAY comparison — percent delta vs rest day
 const liftDayMacros = allDays.filter(d => d.lifting === 'Y');
@@ -2478,7 +2465,7 @@ function liftRestDisplayDelta(pctDelta) {
   return pctDelta;
 }
 
-allCharts.liftRestChart = new Chart(document.getElementById('liftRestChart'), {
+registerChart('liftRestChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: liftRestDeltaRows(allDays).map(r => r.label),
@@ -2523,284 +2510,291 @@ allCharts.liftRestChart = new Chart(document.getElementById('liftRestChart'), {
       y: { ...chartDefaults().scales.y, ticks: { ...TICK(), autoSkip: false } }
     }
   }
-});
+}));
 
 // =====================================================================
 // ROLLING ADHERENCE CHART
 // =====================================================================
-const initAdherence = rollingAdherence(allDays);
-allCharts.adherenceChart = new Chart(document.getElementById('adherenceChart'), {
-  type: 'line',
-  data: {
-    labels: initAdherence ? initAdherence.labels : [],
-    datasets: [
-      {
-        label: 'Calorie goal hit %',
-        data: initAdherence ? initAdherence.calHit : [],
-        borderColor: 'rgba(251,191,36,0.9)',
-        backgroundColor: 'rgba(251,191,36,0.08)',
-        fill: true,
-        tension: 0.3,
-        pointRadius: 0,
-        borderWidth: 2
-      },
-      {
-        label: 'Protein floor hit %',
-        data: initAdherence ? initAdherence.proHit : [],
-        borderColor: 'rgba(52,211,153,0.9)',
-        backgroundColor: 'rgba(52,211,153,0.08)',
-        fill: true,
-        tension: 0.3,
-        pointRadius: 0,
-        borderWidth: 2
-      }
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    scales: {
-      x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: 12 } },
-      y: { ...chartDefaults().scales.y, min: 0, max: 100, ticks: { ...TICK(), callback: v => v + '%' } }
+registerChart('adherenceChart', canvas => {
+  const initAdherence = rollingAdherence(allDays);
+  return new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: initAdherence ? initAdherence.labels : [],
+      datasets: [
+        {
+          label: 'Calorie goal hit %',
+          data: initAdherence ? initAdherence.calHit : [],
+          borderColor: 'rgba(251,191,36,0.9)',
+          backgroundColor: 'rgba(251,191,36,0.08)',
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0,
+          borderWidth: 2
+        },
+        {
+          label: 'Protein floor hit %',
+          data: initAdherence ? initAdherence.proHit : [],
+          borderColor: 'rgba(52,211,153,0.9)',
+          backgroundColor: 'rgba(52,211,153,0.08)',
+          fill: true,
+          tension: 0.3,
+          pointRadius: 0,
+          borderWidth: 2
+        }
+      ]
     },
-    plugins: {
-      ...chartDefaults().plugins,
-      rangeHighlights: vacationHighlightConfig(initAdherence ? initAdherence.dates : []),
-      legend: { display: true, labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 10, padding: 14 } },
-      tooltip: {
-        ...chartDefaults().plugins.tooltip,
-        callbacks: {
-          label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}%`
+    options: {
+      ...chartDefaults(),
+      scales: {
+        x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: 12 } },
+        y: { ...chartDefaults().scales.y, min: 0, max: 100, ticks: { ...TICK(), callback: v => v + '%' } }
+      },
+      plugins: {
+        ...chartDefaults().plugins,
+        rangeHighlights: vacationHighlightConfig(initAdherence ? initAdherence.dates : []),
+        legend: { display: true, labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 10, padding: 14 } },
+        tooltip: {
+          ...chartDefaults().plugins.tooltip,
+          callbacks: {
+            label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}%`
+          }
         }
       }
     }
-  }
+  });
 });
 
 // =====================================================================
 // DAILY STEPS CHART
 // =====================================================================
-const initSteps = stepStats(allDays);
-const initStepSegments = initSteps
-  ? initSteps.allDates.map((date, index) => stepBarSegments(date, initSteps.allSteps[index], initSteps.goalSteps))
-  : [];
-allCharts.stepsChart = new Chart(document.getElementById('stepsChart'), {
-  type: 'bar',
-  data: {
-    labels: initSteps ? initSteps.allLabels : [],
-    datasets: [
-      {
-        label: 'Regular walking',
-        data: initStepSegments.map(segment => segment.regularSteps),
-        backgroundColor: initStepSegments.map(segment => segment.regularColor),
-        borderRadius: ctx => Number.isFinite(ctx.chart.data.datasets[1].data[ctx.dataIndex])
-          ? { topLeft: 0, topRight: 0, bottomLeft: 3, bottomRight: 3 }
-          : 3,
-        borderSkipped: false,
-        stack: 'steps',
-        order: 2
-      },
-      {
-        label: 'UREVO · 12% incline',
-        data: initStepSegments.map(segment => segment.urevoSteps),
-        backgroundColor: STEP_BAR_COLORS.urevo,
-        borderColor: STEP_BAR_COLORS.urevoBorder,
-        borderWidth: 1.5,
-        borderRadius: { topLeft: 3, topRight: 3, bottomLeft: 0, bottomRight: 0 },
-        borderSkipped: false,
-        stack: 'steps',
-        order: 2
-      },
-      {
-        label: '7-day avg',
-        type: 'line',
-        data: initSteps ? [...Array(6).fill(null), ...initSteps.rollingAvg] : [],
-        borderColor: 'rgba(251,191,36,0.9)',
-        backgroundColor: 'transparent',
-        borderWidth: 2,
-        pointRadius: 0,
-        tension: 0.3,
-        stack: 'rollingAvg',
-        order: 1
-      },
-      {
-        label: '8k goal',
-        type: 'line',
-        data: initSteps ? initSteps.allLabels.map(() => 8000) : [],
-        borderColor: 'rgba(148,163,184,0.35)',
-        borderDash: [4, 4],
-        backgroundColor: 'transparent',
-        borderWidth: 1.5,
-        pointRadius: 0,
-        tension: 0,
-        stack: 'goal',
-        order: 0
-      }
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    scales: {
-      x: { ...chartDefaults().scales.x, stacked: true, ticks: { ...TICK(), maxTicksLimit: 12 } },
-      y: { ...chartDefaults().scales.y, stacked: true, min: 0, ticks: { ...TICK(), callback: v => (v / 1000).toFixed(0) + 'k' } }
+registerChart('stepsChart', canvas => {
+  const initSteps = stepStats(allDays);
+  const initStepSegments = initSteps
+    ? initSteps.allDates.map((date, index) => stepBarSegments(date, initSteps.allSteps[index], initSteps.goalSteps))
+    : [];
+  return new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: initSteps ? initSteps.allLabels : [],
+      datasets: [
+        {
+          label: 'Regular walking',
+          data: initStepSegments.map(segment => segment.regularSteps),
+          backgroundColor: initStepSegments.map(segment => segment.regularColor),
+          borderRadius: ctx => Number.isFinite(ctx.chart.data.datasets[1].data[ctx.dataIndex])
+            ? { topLeft: 0, topRight: 0, bottomLeft: 3, bottomRight: 3 }
+            : 3,
+          borderSkipped: false,
+          stack: 'steps',
+          order: 2
+        },
+        {
+          label: 'UREVO · 12% incline',
+          data: initStepSegments.map(segment => segment.urevoSteps),
+          backgroundColor: STEP_BAR_COLORS.urevo,
+          borderColor: STEP_BAR_COLORS.urevoBorder,
+          borderWidth: 1.5,
+          borderRadius: { topLeft: 3, topRight: 3, bottomLeft: 0, bottomRight: 0 },
+          borderSkipped: false,
+          stack: 'steps',
+          order: 2
+        },
+        {
+          label: '7-day avg',
+          type: 'line',
+          data: initSteps ? [...Array(6).fill(null), ...initSteps.rollingAvg] : [],
+          borderColor: 'rgba(251,191,36,0.9)',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          pointRadius: 0,
+          tension: 0.3,
+          stack: 'rollingAvg',
+          order: 1
+        },
+        {
+          label: '8k goal',
+          type: 'line',
+          data: initSteps ? initSteps.allLabels.map(() => 8000) : [],
+          borderColor: 'rgba(148,163,184,0.35)',
+          borderDash: [4, 4],
+          backgroundColor: 'transparent',
+          borderWidth: 1.5,
+          pointRadius: 0,
+          tension: 0,
+          stack: 'goal',
+          order: 0
+        }
+      ]
     },
-    plugins: {
-      ...chartDefaults().plugins,
-      rangeHighlights: vacationHighlightConfig(initSteps ? initSteps.allDates : []),
-      legend: { display: true, labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 10, padding: 14 } },
-      tooltip: {
-        ...chartDefaults().plugins.tooltip,
-        callbacks: {
-          title: ctx => ctx[0]?.chart?.$stepDates?.[ctx[0].dataIndex] || ctx[0]?.label || '',
-          label: ctx => {
-            if (ctx.datasetIndex === 0) {
-              const date = ctx.chart.$stepDates?.[ctx.dataIndex];
+    options: {
+      ...chartDefaults(),
+      scales: {
+        x: { ...chartDefaults().scales.x, stacked: true, ticks: { ...TICK(), maxTicksLimit: 12 } },
+        y: { ...chartDefaults().scales.y, stacked: true, min: 0, ticks: { ...TICK(), callback: v => (v / 1000).toFixed(0) + 'k' } }
+      },
+      plugins: {
+        ...chartDefaults().plugins,
+        rangeHighlights: vacationHighlightConfig(initSteps ? initSteps.allDates : []),
+        legend: { display: true, labels: { color: '#94a3b8', font: { size: 11 }, boxWidth: 10, padding: 14 } },
+        tooltip: {
+          ...chartDefaults().plugins.tooltip,
+          callbacks: {
+            title: ctx => ctx[0]?.chart?.$stepDates?.[ctx[0].dataIndex] || ctx[0]?.label || '',
+            label: ctx => {
+              if (ctx.datasetIndex === 0) {
+                const date = ctx.chart.$stepDates?.[ctx.dataIndex];
+                const record = date ? getStepRecordForDate(date) : null;
+                return record?.inclineSteps
+                  ? [
+                      ` Regular walking: ${(record.steps - record.inclineSteps).toLocaleString()} steps`,
+                      ` UREVO: ${record.inclineSteps.toLocaleString()} steps at ${record.inclinePct}% incline`,
+                      ` Incline add-on: ~${energyLabel(record.inclineExtraKcal)}`
+                    ]
+                  : ` Steps: ${ctx.parsed.y.toLocaleString()}`;
+              }
+              if (ctx.datasetIndex === 1) {
+                const date = ctx.chart.$stepDates?.[ctx.dataIndex];
+                const record = date ? getStepRecordForDate(date) : null;
+                return [
+                  ` Regular walking: ${Math.max(0, (record?.steps || 0) - (record?.inclineSteps || 0)).toLocaleString()} steps`,
+                  ` UREVO: ${ctx.parsed.y.toLocaleString()} steps at ${record?.inclinePct ?? 12}% incline`,
+                  ` Incline add-on: ~${energyLabel(record?.inclineExtraKcal || 0)}`
+                ];
+              }
+              return ctx.datasetIndex === 2
+                ? ` 7-day avg: ${ctx.parsed.y?.toLocaleString() ?? '–'}`
+                : ` Goal: ${ctx.parsed.y?.toLocaleString() ?? '8,000'} steps`
+            },
+            footer: ctx => {
+              const date = ctx[0]?.chart?.$stepDates?.[ctx[0].dataIndex];
               const record = date ? getStepRecordForDate(date) : null;
-              return record?.inclineSteps
-                ? [
-                    ` Regular walking: ${(record.steps - record.inclineSteps).toLocaleString()} steps`,
-                    ` UREVO: ${record.inclineSteps.toLocaleString()} steps at ${record.inclinePct}% incline`,
-                    ` Incline add-on: ~${energyLabel(record.inclineExtraKcal)}`
-                  ]
-                : ` Steps: ${ctx.parsed.y.toLocaleString()}`;
+              return record?.inclineSteps ? `Total: ${record.steps.toLocaleString()} steps` : '';
             }
-            if (ctx.datasetIndex === 1) {
-              const date = ctx.chart.$stepDates?.[ctx.dataIndex];
-              const record = date ? getStepRecordForDate(date) : null;
-              return [
-                ` Regular walking: ${Math.max(0, (record?.steps || 0) - (record?.inclineSteps || 0)).toLocaleString()} steps`,
-                ` UREVO: ${ctx.parsed.y.toLocaleString()} steps at ${record?.inclinePct ?? 12}% incline`,
-                ` Incline add-on: ~${energyLabel(record?.inclineExtraKcal || 0)}`
-              ];
-            }
-            return ctx.datasetIndex === 2
-              ? ` 7-day avg: ${ctx.parsed.y?.toLocaleString() ?? '–'}`
-              : ` Goal: ${ctx.parsed.y?.toLocaleString() ?? '8,000'} steps`
-          },
-          footer: ctx => {
-            const date = ctx[0]?.chart?.$stepDates?.[ctx[0].dataIndex];
-            const record = date ? getStepRecordForDate(date) : null;
-            return record?.inclineSteps ? `Total: ${record.steps.toLocaleString()} steps` : '';
           }
         }
       }
     }
-  }
+  });
 });
-allCharts.stepsChart.$stepDates = initSteps ? initSteps.allDates : [];
 
 // =====================================================================
 // FOOD FREQUENCY CHART
 // =====================================================================
-const foodFreqs = foodFrequency().slice(0, 20);
-allCharts.foodFreqChart = new Chart(document.getElementById('foodFreqChart'), {
-  type: 'bar',
-  data: {
-    labels: foodFreqs.map(f => f[0].length > 30 ? f[0].slice(0,28)+'…' : f[0]),
-    datasets: [{
-      data: foodFreqs.map(f => f[1]),
-      backgroundColor: foodFreqs.map(f => isFoodProteinRich(f[0]) ? 'rgba(245,158,11,0.7)' : 'rgba(100,116,139,0.5)'),
-      borderRadius: 4, borderSkipped: false
-    }]
-  },
-  options: {
-    ...chartDefaults(),
-    indexAxis: 'y',
-    plugins: { ...chartDefaults().plugins, legend: { display:true, labels:{ generateLabels: () => [
-      { text:'Protein-rich', fillStyle:'rgba(245,158,11,0.7)', strokeStyle:'transparent', fontColor:'#94a3b8' },
-      { text:'Other', fillStyle:'rgba(100,116,139,0.5)', strokeStyle:'transparent', fontColor:'#94a3b8' },
-    ], color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.x} times in ${allDays.length} days` } } },
-    scales: {
-      x: { ...chartDefaults().scales.x, beginAtZero:true, ticks:{...TICK()} },
-      y: { ...chartDefaults().scales.y, ticks:{...TICK(), font:{size:10}, autoSkip:false} }
+registerChart('foodFreqChart', canvas => {
+  const foodFreqs = foodFrequency().slice(0, 20);
+  return new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels: foodFreqs.map(f => f[0].length > 30 ? f[0].slice(0,28)+'…' : f[0]),
+      datasets: [{
+        data: foodFreqs.map(f => f[1]),
+        backgroundColor: foodFreqs.map(f => isFoodProteinRich(f[0]) ? 'rgba(245,158,11,0.7)' : 'rgba(100,116,139,0.5)'),
+        borderRadius: 4, borderSkipped: false
+      }]
+    },
+    options: {
+      ...chartDefaults(),
+      indexAxis: 'y',
+      plugins: { ...chartDefaults().plugins, legend: { display:true, labels:{ generateLabels: () => [
+        { text:'Protein-rich', fillStyle:'rgba(245,158,11,0.7)', strokeStyle:'transparent', fontColor:'#94a3b8' },
+        { text:'Other', fillStyle:'rgba(100,116,139,0.5)', strokeStyle:'transparent', fontColor:'#94a3b8' },
+      ], color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.x} times in ${allDays.length} days` } } },
+      scales: {
+        x: { ...chartDefaults().scales.x, beginAtZero:true, ticks:{...TICK()} },
+        y: { ...chartDefaults().scales.y, ticks:{...TICK(), font:{size:10}, autoSkip:false} }
+      }
     }
-  }
+  });
 });
 
 // =====================================================================
 // RECOVERY SCORE CHART
 // =====================================================================
-const recoveryScores      = sleepData.map(d => recoveryScore(d));
-const whoopHrvData        = sleepData.map(d => recoveryByDate[d.date]?.hrv ?? null);
-const hrvBaselineData     = rollingAvgMin(whoopHrvData, 21, 7);
-const hasWhoopHrv         = whoopHrvData.some(v => v !== null);
-allCharts.recoveryChart = new Chart(document.getElementById('recoveryChart'), {
-  type: 'line',
-  data: {
-    labels: sleepData.map(d => d.date.slice(5)),
-    datasets: [
-      {
-        label: 'Recovery Score',
-        data: recoveryScores,
-        borderColor: '#34d399',
-        pointRadius: sleepData.map((d,i) => recoveryScores[i] < 30 || recoveryScores[i] > 75 ? 6 : 3),
-        pointBackgroundColor: recoveryScores.map(s => perfColor(s)),
-        tension: 0.3, fill: false, yAxisID: 'y'
-      },
-      {
-        label: '7-day Avg',
-        data: rollingAvg(recoveryScores, 7),
-        borderColor: 'rgba(251,191,36,0.6)', borderDash:[6,3], pointRadius:0, tension:0.4, fill:false, borderWidth:2, yAxisID: 'y'
-      },
-      {
-        label: 'HRV (ms)',
-        data: whoopHrvData,
-        borderColor: 'rgba(139,92,246,0.7)',
-        pointRadius: 2, pointBackgroundColor: 'rgba(139,92,246,0.7)',
-        tension: 0.3, fill: false, yAxisID: 'yHrv', spanGaps: true
-      },
-      {
-        label: 'HRV 21d baseline',
-        data: hrvBaselineData,
-        borderColor: 'rgba(139,92,246,0.35)',
-        borderDash: [5, 4],
-        pointRadius: 0,
-        tension: 0.25,
-        fill: false,
-        borderWidth: 2,
-        yAxisID: 'yHrv',
-        spanGaps: true
-      }
-    ]
-  },
-  options: {
-    ...chartDefaults(),
-    onClick: (evt, elements) => { if (elements.length) openPanel(sleepData[elements[0].index].date); },
-    plugins: { ...chartDefaults().plugins, rangeHighlights: vacationHighlightConfig(sleepTimelineDateKeys), legend: { display:true, labels:{color:'#94a3b8',font:{size:11},boxWidth:10,padding:14} }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
-      title: ctx => sleepData[ctx[0].dataIndex].date,
-      label: ctx => {
-        if (ctx.datasetIndex === 1) return ` 7d avg: ${ctx.parsed.y.toFixed(0)}`;
-        if (ctx.datasetIndex === 2) {
-          const baseline = hrvBaselineData[ctx.dataIndex];
-          const delta = baseline != null && ctx.parsed.y != null ? ctx.parsed.y - baseline : null;
-          return delta == null
-            ? ` HRV: ${ctx.parsed.y?.toFixed(1)} ms`
-            : [` HRV: ${ctx.parsed.y.toFixed(1)} ms`, ` vs 21d baseline: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)} ms`];
+registerChart('recoveryChart', canvas => {
+  const recoveryScores      = sleepData.map(d => recoveryScore(d));
+  const whoopHrvData        = sleepData.map(d => recoveryByDate[d.date]?.hrv ?? null);
+  const hrvBaselineData     = rollingAvgMin(whoopHrvData, 21, 7);
+  const hasWhoopHrv         = whoopHrvData.some(v => v !== null);
+  return new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: sleepData.map(d => d.date.slice(5)),
+      datasets: [
+        {
+          label: 'Recovery Score',
+          data: recoveryScores,
+          borderColor: '#34d399',
+          pointRadius: sleepData.map((d,i) => recoveryScores[i] < 30 || recoveryScores[i] > 75 ? 6 : 3),
+          pointBackgroundColor: recoveryScores.map(s => perfColor(s)),
+          tension: 0.3, fill: false, yAxisID: 'y'
+        },
+        {
+          label: '7-day Avg',
+          data: rollingAvg(recoveryScores, 7),
+          borderColor: 'rgba(251,191,36,0.6)', borderDash:[6,3], pointRadius:0, tension:0.4, fill:false, borderWidth:2, yAxisID: 'y'
+        },
+        {
+          label: 'HRV (ms)',
+          data: whoopHrvData,
+          borderColor: 'rgba(139,92,246,0.7)',
+          pointRadius: 2, pointBackgroundColor: 'rgba(139,92,246,0.7)',
+          tension: 0.3, fill: false, yAxisID: 'yHrv', spanGaps: true
+        },
+        {
+          label: 'HRV 21d baseline',
+          data: hrvBaselineData,
+          borderColor: 'rgba(139,92,246,0.35)',
+          borderDash: [5, 4],
+          pointRadius: 0,
+          tension: 0.25,
+          fill: false,
+          borderWidth: 2,
+          yAxisID: 'yHrv',
+          spanGaps: true
         }
-        if (ctx.datasetIndex === 3) return ` HRV 21d baseline: ${ctx.parsed.y?.toFixed(1)} ms`;
-        const d = sleepData[ctx.dataIndex];
-        const prev = prevDay(d.date);
-        const source = recoveryByDate[d.date]?.recovery != null ? 'WHOOP' : 'Custom';
-        return [` ${source} recovery: ${ctx.parsed.y}`, ` Sleep: ${d.perf}% perf, ${d.hours}h`, drinkDates.has(prev) ? ' 🍹 drank prev night' : ''];
-      }
-    }}},
-    scales: {
-      x:    { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} },
-      y:    { ...chartDefaults().scales.y, min:0, max:100, ticks:{...TICK(),stepSize:10} },
-      yHrv: {
-        type: 'linear', position: 'right', display: hasWhoopHrv,
-        grid: { drawOnChartArea: false },
-        ticks: { ...TICK(), callback: v => v + ' ms' },
-        title: { display: hasWhoopHrv, text: 'HRV (ms)', color: 'rgba(139,92,246,0.8)', font: { size: 11 } }
+      ]
+    },
+    options: {
+      ...chartDefaults(),
+      onClick: (evt, elements) => { if (elements.length) openPanel(sleepData[elements[0].index].date); },
+      plugins: { ...chartDefaults().plugins, rangeHighlights: vacationHighlightConfig(sleepTimelineDateKeys), legend: { display:true, labels:{color:'#94a3b8',font:{size:11},boxWidth:10,padding:14} }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
+        title: ctx => sleepData[ctx[0].dataIndex].date,
+        label: ctx => {
+          if (ctx.datasetIndex === 1) return ` 7d avg: ${ctx.parsed.y.toFixed(0)}`;
+          if (ctx.datasetIndex === 2) {
+            const baseline = hrvBaselineData[ctx.dataIndex];
+            const delta = baseline != null && ctx.parsed.y != null ? ctx.parsed.y - baseline : null;
+            return delta == null
+              ? ` HRV: ${ctx.parsed.y?.toFixed(1)} ms`
+              : [` HRV: ${ctx.parsed.y.toFixed(1)} ms`, ` vs 21d baseline: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)} ms`];
+          }
+          if (ctx.datasetIndex === 3) return ` HRV 21d baseline: ${ctx.parsed.y?.toFixed(1)} ms`;
+          const d = sleepData[ctx.dataIndex];
+          const prev = prevDay(d.date);
+          const source = recoveryByDate[d.date]?.recovery != null ? 'WHOOP' : 'Custom';
+          return [` ${source} recovery: ${ctx.parsed.y}`, ` Sleep: ${d.perf}% perf, ${d.hours}h`, drinkDates.has(prev) ? ' 🍹 drank prev night' : ''];
+        }
+      }}},
+      scales: {
+        x:    { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} },
+        y:    { ...chartDefaults().scales.y, min:0, max:100, ticks:{...TICK(),stepSize:10} },
+        yHrv: {
+          type: 'linear', position: 'right', display: hasWhoopHrv,
+          grid: { drawOnChartArea: false },
+          ticks: { ...TICK(), callback: v => v + ' ms' },
+          title: { display: hasWhoopHrv, text: 'HRV (ms)', color: 'rgba(139,92,246,0.8)', font: { size: 11 } }
+        }
       }
     }
-  }
+  });
 });
 
 // =====================================================================
 // SLEEP CHARTS
 // =====================================================================
 // Sleep Performance
-allCharts.sleepPerfChart = new Chart(document.getElementById('sleepPerfChart'), {
+registerChart('sleepPerfChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: sleepData.map(d => d.date.slice(5)),
@@ -2824,10 +2818,10 @@ allCharts.sleepPerfChart = new Chart(document.getElementById('sleepPerfChart'), 
     }}},
     scales: { x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} }, y: { ...chartDefaults().scales.y, min:0, max:100, ticks:{...TICK(),stepSize:10,callback:v=>v+'%'} } }
   }
-});
+}));
 
 // Sleep Duration
-allCharts.sleepDurChart = new Chart(document.getElementById('sleepDurChart'), {
+registerChart('sleepDurChart', canvas => new Chart(canvas, {
   type: 'line',
   data: {
     labels: sleepData.map(d => d.date.slice(5)),
@@ -2844,10 +2838,10 @@ allCharts.sleepDurChart = new Chart(document.getElementById('sleepDurChart'), {
     plugins: { ...chartDefaults().plugins, rangeHighlights: vacationHighlightConfig(sleepTimelineDateKeys), tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y.toFixed(1)}h sleep — ${sleepData[ctx.dataIndex].perf}% performance` } } },
     scales: { x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:16} }, y: { ...chartDefaults().scales.y, min:1, max:11, ticks:{...TICK(),stepSize:1,callback:v=>v+'h'} } }
   }
-});
+}));
 
 // Sleep Stages
-new Chart(document.getElementById('sleepStagesChart'), {
+registerChart('sleepStagesChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: {
     labels: sleepData.map(d => d.date.slice(5)),
@@ -2862,11 +2856,11 @@ new Chart(document.getElementById('sleepStagesChart'), {
     plugins: { ...chartDefaults().plugins, rangeHighlights: vacationHighlightConfig(sleepTimelineDateKeys), legend: { display:true, labels:{color:'#94a3b8',font:{size:11},boxWidth:10,padding:12} }, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toFixed(1)}h` } } },
     scales: { x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:16} }, y: { ...chartDefaults().scales.y, min:0, max:11, stacked:true, ticks:{...TICK(),stepSize:1,callback:v=>v+'h'} } }
   }
-});
+}));
 
 // Sleep Debt
 const sDebt = sleepDebt();
-allCharts.sleepDebtChart = new Chart(document.getElementById('sleepDebtChart'), {
+registerChart('sleepDebtChart', canvas => new Chart(canvas, {
   type: 'line',
   data: {
     labels: sDebt.map(d => d.date.slice(5)),
@@ -2881,32 +2875,34 @@ allCharts.sleepDebtChart = new Chart(document.getElementById('sleepDebtChart'), 
     plugins: { ...chartDefaults().plugins, rangeHighlights: vacationHighlightConfig(sDebt.map(d => d.date)), tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` Cumulative debt: ${ctx.parsed.y}h (vs ${goals.sleep}h target)` } } },
     scales: { x:{...chartDefaults().scales.x,ticks:{...TICK(),maxTicksLimit:20}}, y:{...chartDefaults().scales.y,ticks:{...TICK(),callback:v=>v+'h'}} }
   }
-});
+}));
 
 // =====================================================================
 // CROSS-INSIGHT CHARTS
 // =====================================================================
 // Drink vs Clean sleep
-const { afterDrink, afterClean } = drinkSleepCohorts(allDays, sleepData);
-const avgAfterDrink = afterDrink.length ? (afterDrink.reduce((a,b)=>a+b,0)/afterDrink.length).toFixed(1) : null;
-const avgAfterClean = afterClean.length ? (afterClean.reduce((a,b)=>a+b,0)/afterClean.length).toFixed(1) : null;
-new Chart(document.getElementById('drinkSleepChart'), {
-  type: 'bar',
-  data: { labels: [`After Drink (n=${afterDrink.length})`, `After Clean (n=${afterClean.length})`], datasets: [{ data:[avgAfterDrink,avgAfterClean], backgroundColor:['rgba(248,113,113,0.7)','rgba(52,211,153,0.7)'], borderRadius:8, borderSkipped:false }] },
-  options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y}% avg` } } }, scales: { x:{...chartDefaults().scales.x}, y:{...chartDefaults().scales.y,min:0,max:100,ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} } }
+registerChart('drinkSleepChart', canvas => {
+  const { afterDrink, afterClean } = drinkSleepCohorts(allDays, sleepData);
+  const avgAfterDrink = afterDrink.length ? (afterDrink.reduce((a,b)=>a+b,0)/afterDrink.length).toFixed(1) : null;
+  const avgAfterClean = afterClean.length ? (afterClean.reduce((a,b)=>a+b,0)/afterClean.length).toFixed(1) : null;
+  return new Chart(canvas, {
+    type: 'bar',
+    data: { labels: [`After Drink (n=${afterDrink.length})`, `After Clean (n=${afterClean.length})`], datasets: [{ data:[avgAfterDrink,avgAfterClean], backgroundColor:['rgba(248,113,113,0.7)','rgba(52,211,153,0.7)'], borderRadius:8, borderSkipped:false }] },
+    options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y}% avg` } } }, scales: { x:{...chartDefaults().scales.x}, y:{...chartDefaults().scales.y,min:0,max:100,ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} } }
+  });
 });
 
 // Day of week
 const dowAvg = [59.0, 70.6, 69.4, 47.5, 56.4, 41.6, 43.8];
-new Chart(document.getElementById('dowChart'), {
+registerChart('dowChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: { labels:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], datasets:[{data:dowAvg,backgroundColor:dowAvg.map(v=>perfColor(v,0.8)),borderRadius:6,borderSkipped:false}] },
   options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y.toFixed(1)}%` } } }, scales: { x:{...chartDefaults().scales.x}, y:{...chartDefaults().scales.y,min:0,max:100,ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} } }
-});
+}));
 
 // Bedtime scatter
 const bedtimeScatterPoints = sleepData.map(d => { let bt = d.bedtime_hour > 12 ? d.bedtime_hour-24 : d.bedtime_hour; return {x:bt,y:d.perf,date:d.date,bedtime:d.bedtime}; });
-new Chart(document.getElementById('bedtimeSleepScatter'), {
+registerChart('bedtimeSleepScatter', canvas => new Chart(canvas, {
   type: 'scatter',
   data: { datasets: [{ data:bedtimeScatterPoints.map(p=>({x:p.x,y:p.y})), backgroundColor:bedtimeScatterPoints.map(p=>perfColor(p.y,0.7)), pointRadius:6, pointHoverRadius:9 }] },
   options: {
@@ -2914,25 +2910,25 @@ new Chart(document.getElementById('bedtimeSleepScatter'), {
     plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => { const p = bedtimeScatterPoints[ctx.dataIndex]; return [` ${p.date}`,` Bedtime: ${p.bedtime}`,` Sleep: ${p.y}%`]; } } } },
     scales: { x:{...chartDefaults().scales.x,min:-3,max:8,title:{display:true,text:'Bedtime (hrs past midnight)',color:'#64748b',font:{size:11}},ticks:{...TICK(),callback:v=>v<0?`${Math.abs(v)}hr pre-12am`:`${v}am`}}, y:{...chartDefaults().scales.y,min:0,max:100,title:{display:true,text:'Sleep perf',color:'#64748b',font:{size:11}},ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} }
   }
-});
+}));
 
 // Bedtime bucket
-new Chart(document.getElementById('bedtimeBucketChart'), {
+registerChart('bedtimeBucketChart', canvas => new Chart(canvas, {
   type: 'bar',
   data: { labels:['Before 2am\n(n=42)','2am–4am\n(n=22)','After 4am\n(n=13)'], datasets:[{data:[68.2,47.3,28.2],backgroundColor:['rgba(52,211,153,0.8)','rgba(251,191,36,0.8)','rgba(248,113,113,0.8)'],borderRadius:8,borderSkipped:false}] },
   options: { ...chartDefaults(), plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => ` ${ctx.parsed.y}%` } } }, scales: { x:{...chartDefaults().scales.x}, y:{...chartDefaults().scales.y,min:0,max:100,ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} } }
-});
+}));
 
 // Resp rate
-new Chart(document.getElementById('respRateChart'), {
+registerChart('respRateChart', canvas => new Chart(canvas, {
   type: 'line',
   data: { labels:sleepData.map(d=>d.date.slice(5)), datasets:[{data:sleepData.map(d=>d.resp),borderColor:'#f97316',backgroundColor:'rgba(249,115,22,0.06)',pointRadius:3,pointHoverRadius:6,tension:0.3,fill:true,pointBackgroundColor:'#f97316'}] },
   options: { ...chartDefaults(), plugins:{...chartDefaults().plugins,rangeHighlights: vacationHighlightConfig(sleepTimelineDateKeys),tooltip:{...chartDefaults().plugins.tooltip,callbacks:{label:ctx=>` ${ctx.parsed.y} rpm`}}}, scales:{ x:{...chartDefaults().scales.x,ticks:{...TICK(),maxTicksLimit:16}}, y:{...chartDefaults().scales.y,min:13.5,max:19.5,ticks:{...TICK(),stepSize:0.5,callback:v=>v+' rpm'}} } }
-});
+}));
 
 // Cal vs Sleep scatter
 const scatterPoints = sleepIntakePairs(allDays, sleepData).map(p => ({ x: p.intake, y: p.perf, date: p.date }));
-new Chart(document.getElementById('calSleepScatterChart'), {
+registerChart('calSleepScatterChart', canvas => new Chart(canvas, {
   type: 'scatter',
   data: { datasets: [{ data:scatterPoints.map(p=>({x:p.x,y:p.y})), backgroundColor:scatterPoints.map(p=>perfColor(p.y,0.7)), pointRadius:6, pointHoverRadius:9 }] },
   options: {
@@ -2940,10 +2936,10 @@ new Chart(document.getElementById('calSleepScatterChart'), {
     plugins: { ...chartDefaults().plugins, tooltip: { ...chartDefaults().plugins.tooltip, callbacks: { label: ctx => { const p=scatterPoints[ctx.dataIndex]; return [` ${p.date}`,` Cal: ${p.x}`,` Sleep: ${p.y}%`]; } } } },
     scales: { x:{...chartDefaults().scales.x,suggestedMin:1000,suggestedMax:3500,title:{display:true,text:'Food + alcohol (kcal)',color:'#64748b',font:{size:11}},ticks:{...TICK(),callback:v=>v.toLocaleString()}}, y:{...chartDefaults().scales.y,min:0,max:100,title:{display:true,text:'Sleep perf',color:'#64748b',font:{size:11}},ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} }
   }
-});
+}));
 
 // Sleep annotated
-new Chart(document.getElementById('sleepAnnotatedChart'), {
+registerChart('sleepAnnotatedChart', canvas => new Chart(canvas, {
   type: 'line',
   data: {
     labels: sleepData.map(d => d.date.slice(5)),
@@ -2970,7 +2966,7 @@ new Chart(document.getElementById('sleepAnnotatedChart'), {
     },
     scales: { x:{...chartDefaults().scales.x,ticks:{...TICK(),maxTicksLimit:20}}, y:{...chartDefaults().scales.y,min:0,max:100,ticks:{...TICK(),stepSize:10,callback:v=>v+'%'}} }
   }
-});
+}));
 
 // =====================================================================
 // CORRELATION MATRIX
@@ -3060,11 +3056,15 @@ function renderCorrMatrix() {
 function renderExploreDiagnostics() {
   const rangeDays = getRangeDays();
   const rangeSleep = getSleepForDaysUnfiltered(rangeDays);
+  if (document.getElementById('exploreTrendModule').open) renderTrendDiagnostics(rangeDays, rangeSleep);
+  if (document.getElementById('exploreAuditModule').open) renderDataAudit(rangeDays, rangeSleep);
+  if (document.getElementById('exploreFoodModule').open) renderFoodAssociations(rangeDays);
+}
+
+function renderTrendDiagnostics(rangeDays, rangeSleep) {
   const decomp = trendDecomposition(rangeDays);
   const plateau = plateauNoiseAssessment(rangeDays, rangeSleep);
   const lag = getLagMetrics(rangeDays, rangeSleep);
-  const quality = qualityAudit(rangeDays, rangeSleep);
-  const foodPatterns = foodPatternSummary(rangeDays);
   const baselineExclusions = baselineExclusionSummary(rangeDays);
   document.getElementById('exploreScopeNote').textContent = eventFilter === 'all'
     ? `Explore diagnostics use the full selected date range.${baselineExclusions ? ` Tagged diet-break / vacation days remain visible here, but baseline-cut maintenance cross-checks exclude ${baselineExclusions.text}.` : ''}`
@@ -3139,7 +3139,10 @@ function renderExploreDiagnostics() {
       </div>
     `;
   }
+}
 
+function renderDataAudit(rangeDays, rangeSleep) {
+  const quality = qualityAudit(rangeDays, rangeSleep);
   document.getElementById('qualityAuditGrid').innerHTML = [
     { title: 'Sleep Coverage', value: `${Math.round(quality.sleepCoverage)}%`, sub: `${rangeSleep.length}/${rangeDays.length} days have sleep entries` },
     { title: 'Weigh-In Coverage', value: `${Math.round(quality.weightCoverage)}%`, sub: `${rangeDays.length - quality.missingWeight}/${rangeDays.length} days have weight` },
@@ -3196,7 +3199,10 @@ function renderExploreDiagnostics() {
       <p>${item.text}</p>
     </div>
   `).join('');
+}
 
+function renderFoodAssociations(rangeDays) {
+  const foodPatterns = foodPatternSummary(rangeDays);
   const assocSets = [
     {
       cls: 'good',

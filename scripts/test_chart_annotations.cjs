@@ -5,6 +5,34 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../js/charts.js'), 'utf8');
+test('chart factories run once and only for visible sections of the requested tab', () => {
+  const canvas = (id, closed = false) => ({ id, closed, closest() { return this.closed; } });
+  const overview = canvas('summary');
+  const nutrition = canvas('daily');
+  const extra = canvas('more', true);
+  const mounted = [];
+  const context = vm.createContext({
+    Chart: { register() {} },
+    document: { querySelectorAll(selector) {
+      if (selector === '[data-tab-section="overview"] canvas') return [overview];
+      if (selector === '[data-tab-section="nutrition"] canvas') return [nutrition, extra];
+      throw new Error(selector);
+    } },
+    mount: element => { mounted.push(element.id); return { canvas: element }; }
+  });
+  vm.runInContext(source.slice(0, source.indexOf('const macroTimelineDateKeys')), context);
+  const run = code => vm.runInContext(code, context);
+  run("['summary', 'daily', 'more'].forEach(id => registerChart(id, mount))");
+  assert.deepEqual(mounted, []);
+  run("mountTabCharts('overview')");
+  assert.deepEqual(mounted, ['summary']);
+  run("mountTabCharts('nutrition')");
+  assert.deepEqual(mounted, ['summary', 'daily']);
+  extra.closed = false;
+  run("mountTabCharts('nutrition'); mountTabCharts('overview')");
+  assert.deepEqual(mounted, ['summary', 'daily', 'more']);
+});
+
 const [rangeHighlight] = vm.runInNewContext(
   source.slice(0, source.indexOf('const macroTimelineDateKeys')),
   { Chart: { register: (...plugins) => plugins } }

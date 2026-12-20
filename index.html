@@ -11,12 +11,10 @@
 <link rel="icon" type="image/png" sizes="512x512" href="./favicon-512.png?v=2026.06.18.2">
 <link rel="apple-touch-icon" sizes="180x180" href="./favicon-180.png?v=2026.06.18.2">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2026.06.18.2">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="./styles.css?v=cdc0fb9c381f">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
+<link rel="stylesheet" href="./styles.css?v=beae5fa1facd">
 </head>
 <body>
 
@@ -24,14 +22,14 @@
 <header>
   <div class="header-left">
     <h1>Macros/Sleep Dashboard</h1>
-    <p id="headerSubtitle">Jan · Feb · March (through Mar 24) &nbsp;|&nbsp; Click any data point for details &nbsp;|&nbsp; ← → to navigate days</p>
+    <p id="headerSubtitle"></p>
     <div class="data-freshness" id="dataFreshness" aria-live="polite"></div>
     <div class="build-stamp" id="buildStamp">Build —</div>
   </div>
   <div class="header-controls">
     <button class="hdr-btn" id="themeToggle" title="Toggle light/dark theme">🌙 Theme</button>
     <button class="hdr-btn" id="unitToggle" title="Toggle lbs/kg, kcal/kJ">lbs / kcal</button>
-    <button class="hdr-btn" id="exportAllBtn" title="Export full dashboard as PNG">📸 Export</button>
+    <button class="hdr-btn" id="exportAllBtn" title="Save the current view as a PNG">📸 Export</button>
     <button class="hdr-btn" id="settingsBtn" title="Goals & Annotations">⚙️ Settings</button>
   </div>
 </header>
@@ -41,10 +39,10 @@
 
   <!-- DATE RANGE PICKER -->
   <div class="range-bar">
-    <label>Date Range</label>
-    <input type="date" id="rangeStartDate" class="range-date-input" value="2026-01-01">
+    <label for="rangeStartDate">Date Range</label>
+    <input type="date" id="rangeStartDate" aria-label="Start date" class="range-date-input">
     <span style="color:var(--text-faint);font-size:12px;">to</span>
-    <input type="date" id="rangeEndDate" class="range-date-input">
+    <input type="date" id="rangeEndDate" aria-label="End date" class="range-date-input">
     <div class="range-presets" role="group" aria-label="Date range presets">
       <button type="button" class="range-preset-btn" data-range-preset="7">7D</button>
       <button type="button" class="range-preset-btn" data-range-preset="14">14D</button>
@@ -87,7 +85,7 @@
     </div>
   </details>
 
-  <div class="tab-bar" id="tabBar">
+  <div class="tab-bar" id="tabBar" role="group" aria-label="Dashboard sections">
     <button class="tab-btn active" data-tab="overview">Overview</button>
     <button class="tab-btn" data-tab="progress">Progress</button>
     <button class="tab-btn" data-tab="nutrition">Nutrition</button>
@@ -353,8 +351,19 @@
     <div class="chart-card">
       <button class="export-btn" data-chart="caloriesChart">📸</button>
       <div class="card-header">
-        <h3>Daily Calories — with target line &amp; rolling avg</h3>
-        <div id="calToggles" class="month-toggles"></div>
+        <h3>Daily calories</h3>
+        <div id="calModes" class="metric-tabs" role="group" aria-label="Months to plot">
+          <button class="mtab" data-mode="latest">Latest</button>
+          <button class="mtab" data-mode="compare" title="Include the previous calendar month in this range">Compare</button>
+          <button class="mtab" data-mode="all">All months</button>
+        </div>
+      </div>
+      <div class="cal-months">
+        <div id="calSummary" aria-live="polite"></div>
+        <details class="month-picker">
+          <summary>Choose months</summary>
+          <div id="calToggles" class="month-toggles"></div>
+        </details>
       </div>
       <div class="chart-wrapper tall"><canvas id="caloriesChart"></canvas></div>
     </div>
@@ -409,7 +418,7 @@
     </div>
   </details>
 
-  <details class="advanced-shell" open>
+  <details class="advanced-shell" id="nutritionMoreShell">
     <summary>More Nutrition Analysis</summary>
     <div class="advanced-inner">
 
@@ -462,7 +471,7 @@
     <h2>Sleep & Recovery</h2>
     <p>Sleep is dated by wake-up: prior-day food and activity precede it; waking-day intake follows it.</p>
   </div>
-  <div class="section-title" id="sleepCoreSection" style="margin-top:0; padding-top:0; border-top:none;">😴 Sleep Data (2026)</div>
+  <div class="section-title" id="sleepCoreSection" style="margin-top:0; padding-top:0; border-top:none;">😴 Sleep Data</div>
 
   <!-- Sleep summary cards -->
   <div class="stat-grid" id="sleepStatGrid"></div>
@@ -523,7 +532,7 @@
       <div class="chart-card"><div class="card-header"><h3>Sleep Perf by Day of Week</h3></div><div class="chart-wrapper medium"><canvas id="dowChart"></canvas></div></div>
     </div>
   </details>
-  <details class="advanced-shell" open data-tab-section="sleep">
+  <details class="advanced-shell" id="sleepMoreShell" data-tab-section="sleep">
     <summary>More Sleep Analysis</summary>
     <div class="advanced-inner">
   <div class="chart-row two">
@@ -762,7 +771,8 @@
   <h2>⚙️ Dashboard Settings</h2>
   <div class="settings-group">
     <h4>Daily Goals</h4>
-    <div class="settings-row"><label>Calorie Target</label><input type="number" id="goalCalories" value="2100"></div>
+    <div class="settings-row"><label for="goalDeadline">15.5% body fat deadline (clear to hide)</label><input type="date" id="goalDeadline"></div>
+    <div class="settings-row"><label for="goalCalories">Calorie Target</label><input type="number" id="goalCalories" value="2100"></div>
     <div class="settings-row"><label>Protein Floor (g, auto at 90% of body weight)</label><input type="number" id="goalProtein" value="153" readonly></div>
     <div class="settings-row"><label>Carb Ceiling (g)</label><input type="number" id="goalCarbs" value="150"></div>
     <div class="settings-row"><label>Fat Ceiling (g)</label><input type="number" id="goalFat" value="80"></div>
@@ -796,10 +806,10 @@
 <!-- HEATMAP TOOLTIP -->
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
-<script src="./js/data.js?v=30ea5883d0cd"></script>
-<script src="./js/core.js?v=3b9991f4d500"></script>
-<script src="./js/weekly-planning.js?v=028787972683"></script>
-<script src="./js/weekly-planning-ui.js?v=24b083c36eea"></script>
-<script src="./js/charts.js?v=7d89384d0971"></script>
-<script src="./js/interactions.js?v=c0b8a4c39c33"></script>
+<script defer src="./js/data.js?v=30ea5883d0cd"></script>
+<script defer src="./js/core.js?v=2312a968068e"></script>
+<script defer src="./js/weekly-planning.js?v=028787972683"></script>
+<script defer src="./js/weekly-planning-ui.js?v=170e855d097d"></script>
+<script defer src="./js/charts.js?v=76546804f3c0"></script>
+<script defer src="./js/interactions.js?v=da30c36fc21a"></script>
 </body></html>

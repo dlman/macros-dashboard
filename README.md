@@ -79,7 +79,15 @@ Sleep and steps tabs are also alias-based, but should at least include `date` pl
 
 If your workbook is split into monthly macro tabs like `Jan Macros`, `Feb Macros`, and `March Macros`, set `GOOGLE_SHEET_MACROS_TABS` instead of `GOOGLE_SHEET_MACROS_TAB`.
 
-To add a new month, publish its Google Sheet tab and add its URL to `PUBLISHED_CSV_URLS` in `scripts/sync_google_sheets.py` under a `YYYY-MM` key. The dashboard derives everything from the year-month buckets present in `data`, so January in a new year remains separate and the charts update automatically.
+### Adding a new month
+
+Existing tabs work without extra configuration. To add January 2027 or later months, publish only the intended Google Sheets tab as CSV and put its link in the repository Actions secret `MACROS_CSV_URLS_JSON`. For local runs set the environment variable of the same name. Replace the example link with your published link.
+
+```json
+{"2027-01":"https://docs.google.com/spreadsheets/d/e/EXAMPLE/pub?gid=123&single=true&output=csv"}
+```
+
+Keep each additional month as a separate `YYYY-MM` entry. A new tab with headers and no completed rows is skipped until its first entry. The sync rejects an empty replacement for an existing month. The secret keeps the link out of the repository, but anyone with a published link can access the tab and synced values are part of the public dashboard.
 
 ## Apple Health Steps Sync
 

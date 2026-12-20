@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 
+import json
 import tempfile
 import unittest
 from collections import OrderedDict
 from pathlib import Path
 
-from sync_google_sheets import apply_csv_to_bucket, parse_existing_macro_data, render_data_js
+from sync_google_sheets import apply_csv_to_bucket, monthly_csv_urls, parse_existing_macro_data, render_data_js
 
 
 HEADERS = ["Date", "Protein", "Carbs", "Fat", "Calories", "Weight", "Lifting", "Drinks", "Notes"]
@@ -24,6 +25,23 @@ def stored_row(date: str) -> OrderedDict:
 
 
 class GoogleSheetsSyncSafetyTests(unittest.TestCase):
+    def test_optional_csv_links_add_new_year_without_changing_defaults(self):
+        url = "https://docs.google.com/spreadsheets/d/e/EXAMPLE/pub?gid=123&output=csv"
+        self.assertEqual(monthly_csv_urls(json.dumps({"2027-01": url}))["2027-01"], url)
+        self.assertNotIn("2027-01", monthly_csv_urls(""))
+        for value in ["[]", "invalid", '{"2027-01":null}', json.dumps({"2027-13": url}),
+                      json.dumps({"2026-12": url}), json.dumps({"2027-01": url.replace("docs.google.com", "example.org")})]:
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                monthly_csv_urls(value)
+
+    def test_new_tab_can_wait_for_data_but_existing_month_cannot_be_emptied(self):
+        buckets = OrderedDict()
+        self.assertEqual(apply_csv_to_bucket(buckets, [HEADERS], "2027-01"), [])
+        self.assertNotIn("2027-01", buckets)
+        apply_csv_to_bucket(buckets, [HEADERS, csv_row("2027-01-01")], "2027-01")
+        with self.assertRaisesRegex(SystemExit, "no completed"):
+            apply_csv_to_bucket(buckets, [HEADERS], "2027-01")
+
     def test_year_month_buckets_do_not_collide_across_years(self):
         source = """(() => {
 const data = {

@@ -179,7 +179,6 @@ function renderPersonalPlanning() {
   renderWeekPlanRows(plan);
   updateWeekPlanResults(plan);
   renderProgressChanges();
-  renderSuccessfulWeeks();
 }
 
 function renderSuccessfulWeeks() {

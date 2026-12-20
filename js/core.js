@@ -34,9 +34,11 @@ const GRID = () => ({ color: getComputedStyle(document.documentElement).getPrope
 const TICK = () => ({ color: getComputedStyle(document.documentElement).getPropertyValue('--tick-color').trim() || '#64748b', font: { size: 11 } });
 
 // Goals (editable via settings)
-let goals = { calories: 2100, protein: null, carbs: 150, fat: 80, sleep: 7, sleepPerf: 70, bedtime: '12:30 AM' };
+const DEFAULT_BODY_FAT_DEADLINE = '2026-12-30';
+let goals = { deadline: DEFAULT_BODY_FAT_DEADLINE, calories: 2100, protein: null, carbs: 150, fat: 80, sleep: 7, sleepPerf: 70, bedtime: '12:30 AM' };
 const STORAGE_KEY = 'macros_dashboard_v4_state';
 const DEFAULT_RECOVERY_WEIGHTS = { sleep: 0.45, efficiency: 0.25, resp: 0.10, drink: 0.20 };
+let recoveryWeights = { ...DEFAULT_RECOVERY_WEIGHTS };
 
 // Units
 let useMetric = false; // false = lbs/kcal, true = kg/kJ
@@ -91,6 +93,10 @@ function loadPersistedState() {
     if (saved.goals) {
       const { protein, ...savedGoals } = saved.goals;
       goals = { ...goals, ...savedGoals };
+    }
+    if (goals.deadline !== '' && (typeof goals.deadline !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(goals.deadline) || !Number.isFinite(Date.parse(goals.deadline)))) {
+      goals.deadline = DEFAULT_BODY_FAT_DEADLINE;
     }
     goals.protein = null;
     if (goals.calories < 1) goals.calories = 2100;
@@ -415,6 +421,24 @@ function monthBuckets(days, months = ACTIVE_MONTHS) {
   return result;
 }
 
+// The month keys include the year. Compare only adjacent calendar months
+// with data in the selected range, even across a year boundary.
+function calorieMonthView(months, mode = 'latest', chosen = []) {
+  const available = Object.keys(months).filter(key => months[key]?.length).sort();
+  const latest = available.at(-1);
+  const previous = latest && new Date(Date.parse(latest + '-01') - 86400000).toISOString().slice(0, 7);
+  const canCompare = available.includes(previous);
+  let visible = [];
+  if (mode === 'all') visible = available;
+  if (mode === 'compare' && canCompare) visible = [previous, latest];
+  if (mode === 'custom') visible = available.filter(key => chosen.includes(key));
+  if (!visible.length) {
+    mode = 'latest';
+    visible = latest ? [latest] : [];
+  }
+  return { available, visible, mode, canCompare };
+}
+
 function calendarActivityMonthBuckets() {
   return monthBuckets(getAnalyticsDays(allDays));
 }
@@ -477,7 +501,6 @@ function rollingAvgMin(arr, window, minCount = 1) {
 }
 
 // Recovery score: configurable weights
-let recoveryWeights = { ...DEFAULT_RECOVERY_WEIGHTS };
 function recoveryScore(sleepDay) {
   if (!sleepDay || sleepDay.perf == null || sleepDay.efficiency == null) return null;
   // Prefer real WHOOP recovery score when available
@@ -3874,7 +3897,7 @@ function rollingAverageWeightPace(days = getAnalyticsDays(), lookbackDays = 28, 
   };
 }
 
-function yearEndBodyFatRunway(days = getAnalyticsDays(), targetBfPct = 15.5, deadline = '2026-12-30', finalDeadline = '2026-12-31') {
+function yearEndBodyFatRunway(days = getAnalyticsDays(), targetBfPct = 15.5, deadline = DEFAULT_BODY_FAT_DEADLINE, finalDeadline = deadline === DEFAULT_BODY_FAT_DEADLINE ? '2026-12-31' : deadline) {
   const analyticsDays = baselineAnalyticsDays(getAnalyticsDays(days));
   const rollingAnchor = bodyCompWeightAnchor(analyticsDays);
   const latestWeightPoint = latestWeightPointForScenario(analyticsDays);
