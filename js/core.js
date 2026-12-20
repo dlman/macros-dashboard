@@ -934,8 +934,7 @@ function deficitToScaleLag(days) {
   const weightDays = days.filter(d => d.weight);
   if (weightDays.length < 10) return null;
   // Build a date→deficit map and date→weight-change map
-  const deficitByDate = {};
-  days.forEach(d => { deficitByDate[d.date] = estimatedTDEE - effectiveCalories(d); });
+  const deficitByDate = Object.fromEntries(energyBalanceSummary(days).daily.map(d => [d.date, d.delta]));
   const weightChangeByDate = {};
   for (let i = 1; i < weightDays.length; i++) {
     weightChangeByDate[weightDays[i].date] = weightDays[i].weight - weightDays[i - 1].weight;
@@ -2031,11 +2030,22 @@ function scenarioForecastSeries(label, values, days, sleep) {
 }
 
 // Weekly report
+// The selection limits the review itself. Its comparison can precede the picker.
+function weeklyReviewPeriods(days) {
+  const lastDays = days.slice(-7);
+  const prior = lastDays.length === 7
+    ? allDays.filter(day => day.date < lastDays[0].date && matchesDayEvent(day)).slice(-7)
+    : [];
+  const prevWeek = prior.length === 7 ? prior : [];
+  // Keep wake dates inside each block, even when a night is missing.
+  const nights = block => block.length ? getSleepForDays(allDays.filter(day =>
+    day.date >= block[0].date && day.date <= block.at(-1).date
+  )).slice(-7) : [];
+  return { lastDays, prevWeek, lastSleep: nights(lastDays), prevSleep: nights(prevWeek) };
+}
+
 function generateWeeklyReport() {
-  const filteredDays = getFilteredDays();
-  const filteredSleep = getFilteredSleep();
-  const lastDays = filteredDays.slice(-7);
-  const lastSleep = filteredSleep.slice(-7);
+  const { lastDays, lastSleep, prevWeek, prevSleep } = weeklyReviewPeriods(getFilteredDays());
   if (!lastDays.length) {
     return {
       text: 'No data in the selected range.',
@@ -2057,17 +2067,19 @@ function generateWeeklyReport() {
       prevWeightChange: null
     };
   }
-  const avgCal = Math.round(avg(lastDays, 'calories'));
-  const avgPro = Math.round(avg(lastDays, 'protein'));
-  const liftCount = lastDays.filter(d => d.lifting === 'Y').length;
-  const drinkCount = lastDays.filter(d => d.drinks).length;
-  const avgSleepPerf = Math.round(avg(lastSleep, 'perf'));
-  const avgSleepHrs = avg(lastSleep, 'hours').toFixed(1);
-  const prevWeek = filteredDays.slice(-14, -7);
-  const prevSleep = filteredSleep.slice(-14, -7);
-  const prevAvgCal = Math.round(avg(prevWeek, 'calories'));
-  const calDelta = avgCal - prevAvgCal;
-  const calDir = calDelta > 0 ? '↑' : '↓';
+  const currentSummary = summarizeRange(lastDays, lastSleep);
+  const previousSummary = prevWeek.length ? summarizeRange(prevWeek, prevSleep) : null;
+  const avgCal = currentSummary.avgCalories;
+  const avgPro = Math.round(currentSummary.avgProtein);
+  const { liftCount, drinkNights: drinkCount } = currentSummary;
+  const avgSleepPerf = currentSummary.avgSleepPerf == null ? null : Math.round(currentSummary.avgSleepPerf);
+  const avgSleepHrs = currentSummary.avgSleepHours == null ? null : +currentSummary.avgSleepHours.toFixed(1);
+  const sleepText = avgSleepPerf != null && avgSleepHrs != null
+    ? `Sleep averaged ${avgSleepHrs}h with ${avgSleepPerf}% performance.` : 'No sleep data available.';
+  const calDelta = avgCal != null && previousSummary?.avgCalories != null
+    ? avgCal - previousSummary.avgCalories : null;
+  const comparison = calDelta == null ? 'no complete comparison available'
+    : `${calDelta > 0 ? '↑' : calDelta < 0 ? '↓' : '→'}${energyLabel(Math.abs(calDelta))} vs prior 7 logged days`;
 
   const startDate = new Date(lastDays[0].date + 'T12:00:00');
   const endDate = new Date(lastDays[lastDays.length-1].date + 'T12:00:00');
@@ -2075,11 +2087,7 @@ function generateWeeklyReport() {
 
   const hiProDays = lastDays.filter(hitProteinFloor).length;
   const proteinFloorLabel = proteinGoalRangeLabel(lastDays);
-  const text = `Range ${currentRangeLabel()}. Latest 7 logged days (${rangeStr}): averaged ${energyLabel(avgCal)} (${calDir}${convEnergy(Math.abs(calDelta)).toLocaleString()} ${energyUnit()} vs prior 7 days), hit the 90%-of-body-weight protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount}x, drank on ${drinkCount} night${drinkCount!==1?'s':''}, sleep averaged ${avgSleepPerf}% perf / ${avgSleepHrs}h.`;
-  const currentSummary = summarizeRange(lastDays, lastSleep);
-  const previousSummary = summarizeRange(prevWeek, prevSleep);
-  const weightChange = actualWeightLoss(lastDays);
-  const prevWeightChange = actualWeightLoss(prevWeek);
+  const text = `${rangeStr} · Food averaged ${energyLabel(avgCal)}/day (${comparison}). You met your protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount} time${liftCount === 1 ? '' : 's'} and drank on ${drinkCount} night${drinkCount === 1 ? '' : 's'}. ${sleepText}`;
 
   return {
     text,
@@ -2095,15 +2103,14 @@ function generateWeeklyReport() {
     prevSleep,
     currentSummary,
     previousSummary,
-    avgSleepHrs: Number(avgSleepHrs),
+    avgSleepHrs,
     rangeStr,
-    weightChange,
-    prevWeightChange
+    weightChange: currentSummary.weightChange,
+    prevWeightChange: previousSummary?.weightChange ?? null
   };
 }
 
-function generateWeeklyMarkdown() {
-  const r = generateWeeklyReport();
+function generateWeeklyMarkdown(r = generateWeeklyReport()) {
   if (!r.lastDays.length) return 'No data in the selected range.';
   const current = r.currentSummary;
   const previous = r.previousSummary;
@@ -2115,12 +2122,12 @@ function generateWeeklyMarkdown() {
     r.text,
     '',
     `## Key Metrics`,
-    `- Average Intake: ${energyLabel(r.avgCal)}`,
+    `- Average Food Intake: ${energyLabel(r.avgCal)}`,
     `- Protein Floor: ${r.hiProDays}/${r.lastDays.length} days`,
     `- Lift Sessions: ${r.liftCount}x`,
     `- Drink Nights: ${r.drinkCount}`,
-    `- Sleep: ${r.avgSleepPerf}% perf / ${r.avgSleepHrs}h avg`,
-    wc != null ? `- Weight Change: ${wc >= 0 ? '+' : ''}${weightLabel(wc, 1)}` : '',
+    r.avgSleepPerf != null && r.avgSleepHrs != null ? `- Sleep: ${r.avgSleepPerf}% perf / ${r.avgSleepHrs}h avg` : '- Sleep: No data',
+    wc != null ? `- Weight Change: ${wc > 0 ? '+' : ''}${weightLabel(wc, 1)} (first to last weigh-in)` : '',
     '',
     `## Comparison vs Prior Week`,
     current && previous ? [
@@ -2460,7 +2467,7 @@ function summarizeRange(days, sleep) {
     sleepCount: sleep.length,
     firstWeight,
     lastWeight,
-    weightChange: firstWeight != null && lastWeight != null ? lastWeight - firstWeight : null,
+    weightChange: weightDays.length >= 2 ? lastWeight - firstWeight : null,
     avgCalories,
     avgAdjustedCalories,
     avgProtein,
@@ -2502,10 +2509,19 @@ function energyBalanceSummary(days, tdee = null) {
   const profile = Number.isFinite(tdee) ? null : historicalTDEEProfile(days);
   const activeTdee = Number.isFinite(tdee) ? tdee : profile?.maintenance;
   if (!days.length || !Number.isFinite(activeTdee)) return null;
-  const totalIntake = days.reduce((sum, day) => sum + effectiveCalories(day), 0);
+  let totalIntake = 0;
+  const daily = days.map((day, index) => {
+    const totalCalories = effectiveCalories(day);
+    totalIntake += totalCalories;
+    return {
+      date: day.date, totalCalories, delta: activeTdee - totalCalories,
+      cum: activeTdee * (index + 1) - totalIntake
+    };
+  });
   const totalMaintenance = activeTdee * days.length;
-  const totalDeficit = totalMaintenance - totalIntake;
+  const totalDeficit = daily.at(-1).cum;
   return {
+    daily,
     totalIntake,
     totalMaintenance,
     totalDeficit,
@@ -2513,6 +2529,8 @@ function energyBalanceSummary(days, tdee = null) {
     weeklyPace: (totalDeficit / Math.max(days.length, 1)) * 7,
     fatEquivalent: totalDeficit / 3500,
     maintenance: activeTdee,
+    rangeLow: profile?.rangeLow,
+    rangeHigh: profile?.rangeHigh,
     tdeeSource: Number.isFinite(tdee) ? 'override' : profile?.source
   };
 }
@@ -2532,9 +2550,7 @@ function adjustedNetDirection(balance) {
 }
 
 function expectedWeightLoss(days) {
-  if (!days.length) return null;
-  const rangeTdee = historicalTDEEProfile(days).maintenance;
-  return days.reduce((sum, d) => sum + (rangeTdee - effectiveCalories(d)), 0) / 3500;
+  return energyBalanceSummary(days)?.fatEquivalent ?? null;
 }
 
 function expectedWeightBandSeries(days, dateKeys = null, horizonDays = 30) {
@@ -3590,7 +3606,9 @@ function workingTDEEProfile(days = allDays) {
     };
   }
   const timelinePoint = freshBayesianTimelinePoint(days);
-  if (timelinePoint && days.length >= 14 && (timelinePoint.nObs || 0) >= 5) {
+  // update_bayes.py checks the training window's span. A 7D display can
+  // still have a full rolling model ending on the selected day.
+  if (Number.isFinite(timelinePoint?.mean) && timelinePoint.nObs >= 5) {
     const confidenceScore = clamp01(0.35 + Math.min(0.45, (timelinePoint.nObs || 0) / 24) + Math.max(0, 0.18 - ((timelinePoint.sigma || 180) - 150) / 700));
     return {
       maintenance: timelinePoint.mean,
@@ -4036,7 +4054,7 @@ function directionalSignal(value, threshold = 0.25) {
 function modelAgreementSummary(days, sleep) {
   const trendReality = weightTrendReality(days);
   const adjustedReality = adjustedWeightReality(days);
-  const activeTdee = workingTDEEProfile(days);
+  const activeTdee = historicalTDEEProfile(days);
   const fullBayes = freshBayesianPosterior(getAnalyticsDays());
   const stability = tdeeStabilityProfile();
   const signals = [
@@ -4360,7 +4378,7 @@ function recommendationList(current, previous, days, sleep) {
   if (drinkGap > 15 && current.drinkNights > 0) recs.push({ title: 'Cut drink nights first', text: `They are costing roughly ${drinkGap.toFixed(1)} sleep-performance points the next morning.` });
   if (current.bedtimeHitRate < 45) recs.push({ title: 'Move bedtime earlier', text: `Bedtime goal hit rate is only ${current.bedtimeHitRate.toFixed(0)}%, which is likely suppressing recovery more than calories are.` });
   if (current.proteinHitRate < 70) recs.push({ title: 'Protect protein before cutting calories harder', text: `Protein goal hit rate is ${current.proteinHitRate.toFixed(0)}%; fixing that will make the cut more stable.` });
-  if ((current.avgCalories ?? 0) <= goals.calories && (current.weightChange ?? 0) >= 0 && previous.daysCount) recs.push({ title: 'Do not cut deeper yet', text: 'The range is light on weight signal despite decent calorie adherence. Keep the plan stable and reduce noise first.' });
+  if ((current.avgCalories ?? 0) <= goals.calories && (current.weightChange ?? 0) >= 0 && previous?.daysCount) recs.push({ title: 'Do not cut deeper yet', text: 'The range is light on weight signal despite decent calorie adherence. Keep the plan stable and reduce noise first.' });
   if ((current.avgSleepPerf ?? 0) < goals.sleepPerf && current.avgCalories && current.avgCalories > goals.calories) recs.push({ title: 'Treat sleep as an intake-control lever', text: 'Poor sleep and calorie creep are showing up together. Sleep is not secondary here.' });
   if ((trendReality.expectedLoss ?? 0) > 1 && (trendReality.actualLoss ?? 0) < ((trendReality.expectedLoss ?? 0) * 0.5)) recs.push({ title: 'The scale is lagging the math', text: `Expected loss is about ${weightValue(trendReality.expectedLoss)} ${weightUnit()} but the scale only shows ${weightValue(trendReality.actualLoss || 0)} ${weightUnit()}. Keep the plan stable and reduce water-weight noise.` });
   if (plateau.status === 'plateau') recs.push({ title: 'Sanity-check maintenance and intake accuracy', text: 'The filtered scale trend is underperforming the logged deficit without much residual noise left. This is the point to recheck maintenance and calorie logging, not just cut harder automatically.' });

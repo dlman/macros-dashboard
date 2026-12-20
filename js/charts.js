@@ -723,9 +723,13 @@ function renderSleepStatCards() {
 }
 
 // Weekly report
+let displayedWeeklyReport;
 function renderWeeklyReport() {
   const r = generateWeeklyReport();
-  const denom = Math.min(getFilteredDays().length, 7);
+  displayedWeeklyReport = r;
+  const denom = r.lastDays.length;
+  document.querySelector('#weeklyReport .trust-pill.logged').textContent =
+    `Latest ${denom} logged day${denom === 1 ? '' : 's'}`;
   document.getElementById('weeklyReportText').textContent = r.text;
   const pills = document.getElementById('weeklyReportPills');
   pills.innerHTML = `
@@ -733,11 +737,12 @@ function renderWeeklyReport() {
     <span class="rpill ${r.hiProDays >= 5 ? 'good' : r.hiProDays >= 3 ? 'warn' : 'bad'}">${r.hiProDays}/${denom} protein floor</span>
     <span class="rpill ${r.liftCount >= 3 ? 'good' : r.liftCount >= 2 ? 'warn' : 'bad'}">${r.liftCount}x lifted</span>
     <span class="rpill ${r.drinkCount === 0 ? 'good' : r.drinkCount <= 1 ? 'warn' : 'bad'}">${r.drinkCount} drink nights</span>
-    <span class="rpill ${r.avgSleepPerf >= 65 ? 'good' : r.avgSleepPerf >= 50 ? 'warn' : 'bad'}">${r.avgSleepPerf}% sleep</span>
+    ${r.avgSleepPerf == null ? '' : `<span class="rpill ${r.avgSleepPerf >= 65 ? 'good' : r.avgSleepPerf >= 50 ? 'warn' : 'bad'}">${r.avgSleepPerf}% sleep</span>`}
   `;
   const reviewGrid = document.getElementById('weeklyReviewGrid');
   const reviewCallouts = document.getElementById('weeklyReviewCallouts');
   if (!r.lastDays.length) {
+    pills.innerHTML = '';
     reviewGrid.innerHTML = '';
     reviewCallouts.innerHTML = '';
     return;
@@ -749,36 +754,39 @@ function renderWeeklyReport() {
   const recommendations = recommendationList(current, previous, r.lastDays, r.lastSleep);
   const energyBalance = energyBalanceSummary(r.lastDays);
   const currentTrend = weightTrendReality(r.lastDays).actualLoss;
-  const previousTrend = weightTrendReality(r.prevWeek).actualLoss;
-  const weightDelta = compareDelta(currentTrend, previousTrend, 'up', v => weightValue(Math.abs(v)).toString(), ` ${weightUnit()}`);
-  const calorieDelta = compareDelta(current.avgCalories, previous.avgCalories, 'down', v => Math.round(energyValue(v) ?? 0).toLocaleString(), ` ${energyUnit()}`);
-  const proteinDelta = compareDelta(current.proteinHitRate, previous.proteinHitRate, 'up', v => `${Math.round(v)}%`);
-  const sleepDelta = compareDelta(current.avgSleepPerf, previous.avgSleepPerf, 'up', v => `${Math.round(v)}%`);
+  const previousTrend = previous ? weightTrendReality(r.prevWeek).actualLoss : null;
+  const calorieDelta = compareDelta(current.avgCalories, previous?.avgCalories, 'down', v => energyLabel(v));
+  const proteinDelta = compareDelta(current.proteinHitRate, previous?.proteinHitRate, 'up', v => `${Math.round(v)} pts`);
+  const sleepDelta = compareDelta(current.avgSleepPerf, previous?.avgSleepPerf, 'up', v => `${Math.round(v)} pts`);
+  const vsPrior = delta => delta.available ? `${delta.text} vs prior week` : 'No prior comparison';
   const weeklyFocus = recommendations[0] || { title: 'Keep the current setup stable', text: 'The latest week does not show one dominant issue. Stay consistent and keep collecting clean signal.' };
   const biggestDriver = drivers[0] || { title: 'Not enough signal yet', text: 'The latest week does not have enough contrast to rank a strong behavioral driver.', sample: 'n is limited in the latest 7-day view.' };
 
   reviewGrid.innerHTML = [
     {
-      label: 'Weight Trend',
-      value: currentTrend != null ? `${currentTrend >= 0 ? '−' : '+'}${weightLabel(Math.abs(currentTrend), 1)}` : '—',
-      sub: weightDelta.detail
+      label: 'Smoothed Weight Trend',
+      value: currentTrend != null ? formatSignedWeight(-currentTrend) : '—',
+      sub: [
+        r.weightChange != null ? `First to last weigh-in ${formatSignedWeight(r.weightChange)}` : null,
+        previousTrend != null ? `Prior trend ${formatSignedWeight(-previousTrend)}` : 'No prior comparison'
+      ].filter(Boolean).join(' · ')
     },
     {
-      label: 'Average Intake',
+      label: 'Average Food Intake',
       value: energyLabel(current.avgCalories),
       sub: energyBalance
-        ? `${energyBalance.totalDeficit >= 0 ? '~' + energyLabel(Math.abs(energyBalance.totalDeficit)) + ' below' : '~' + energyLabel(Math.abs(energyBalance.totalDeficit)) + ' above'} maintenance this week · ${calorieDelta.text} vs prior week`
-        : `${calorieDelta.text} vs prior week`
+        ? `${vsPrior(calorieDelta)} · ~${energyLabel(Math.abs(energyBalance.totalDeficit))} ${energyBalance.totalDeficit >= 0 ? 'below' : 'above'} maintenance including drinks`
+        : vsPrior(calorieDelta)
     },
     {
       label: 'Protein Adherence',
       value: `${Math.round(current.proteinHitRate)}%`,
-      sub: `${r.hiProDays}/${r.lastDays.length} days at floor · ${proteinDelta.text} vs prior week`
+      sub: `${r.hiProDays}/${r.lastDays.length} days at floor · ${vsPrior(proteinDelta)}`
     },
     {
       label: 'Sleep Trend',
       value: current.avgSleepPerf != null ? `${Math.round(current.avgSleepPerf)}%` : '—',
-      sub: current.avgSleepHours != null ? `${current.avgSleepHours.toFixed(1)}h avg · ${sleepDelta.text} vs prior week` : 'No sleep entries'
+      sub: current.avgSleepHours != null ? `${current.avgSleepHours.toFixed(1)}h avg · ${vsPrior(sleepDelta)}` : 'No sleep entries'
     }
   ].map(card => `
     <div class="score-card">
@@ -860,17 +868,15 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   const trendReality = weightTrendReality(filteredDays);
   const scaleContext = recentScaleContext(getComparisonCurrentBaseDays(), 28);
   const energyBalance = energyBalanceSummary(filteredDays);
-  const activeMaintenance = workingTDEEProfile(filteredDays).maintenance;
   const plateau = plateauNoiseAssessment(filteredDays, filteredSleep);
   const lag = getLagMetrics(filteredDays, filteredSleep);
-  const recentCalDays = filteredDays.slice(-7);
-  const priorCalDays = filteredDays.slice(-14, -7);
+  const { lastDays: recentCalDays, prevWeek: priorCalDays,
+    lastSleep: recentSleepDays, prevSleep: priorSleepDays } = weeklyReviewPeriods(filteredDays);
+  const activeMaintenance = historicalTDEEProfile(recentCalDays).maintenance;
   const recentCalAvg = avgEffectiveCalories(recentCalDays);
   const priorCalAvg = avgEffectiveCalories(priorCalDays);
   const calDelta7 = recentCalAvg != null && priorCalAvg != null ? recentCalAvg - priorCalAvg : null;
   const recentBelowMaintenance = recentCalDays.filter(d => effectiveCalories(d) <= activeMaintenance).length;
-  const recentSleepDays = filteredSleep.slice(-7);
-  const priorSleepDays = filteredSleep.slice(-14, -7);
   const recentSleepPerf = avgOrNull(recentSleepDays, 'perf');
   const priorSleepPerf = avgOrNull(priorSleepDays, 'perf');
   const sleepPerfDelta7 = recentSleepPerf != null && priorSleepPerf != null ? recentSleepPerf - priorSleepPerf : null;
@@ -904,13 +910,13 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   document.getElementById('heroCalInsights').innerHTML = `
     <div class="hero-insight">
       <div class="k">${recentCalAvg != null ? energyLabel(recentCalAvg) : '—'}</div>
-      <div class="t">Last 7 Avg</div>
-      <div class="s">${calDelta7 == null ? 'Need a prior 7-day block' : `${calDelta7 <= 0 ? 'Down' : 'Up'} ${energyLabel(Math.abs(calDelta7))} vs prior 7`}</div>
+      <div class="t">Last ${recentCalDays.length} incl. drinks</div>
+      <div class="s">${calDelta7 == null ? 'Need two full 7-day blocks' : calDelta7 === 0 ? 'Unchanged vs prior 7' : `${calDelta7 < 0 ? 'Down' : 'Up'} ${energyLabel(Math.abs(calDelta7))} vs prior 7`}</div>
     </div>
     <div class="hero-insight">
       <div class="k">${recentCalDays.length ? `${recentBelowMaintenance}/${recentCalDays.length}` : '—'}</div>
       <div class="t">Below Maint</div>
-      <div class="s">${recentCalDays.length ? 'Last 7 days at or under maintenance' : 'Need intake data'}</div>
+      <div class="s">${recentCalDays.length ? `At or under ~${energyLabel(activeMaintenance)}/day` : 'Need intake data'}</div>
     </div>
   `;
   document.getElementById('heroSleepValue').textContent = current.avgSleepPerf != null ? `${Math.round(current.avgSleepPerf)}%` : '—';
@@ -918,13 +924,13 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   document.getElementById('heroSleepInsights').innerHTML = `
     <div class="hero-insight">
       <div class="k">${recentSleepHours != null ? `${recentSleepHours.toFixed(1)}h` : '—'}</div>
-      <div class="t">Last 7 Avg</div>
+      <div class="t">${recentSleepDays.length} night${recentSleepDays.length === 1 ? '' : 's'} avg</div>
       <div class="s">${sleepHoursDelta7 == null ? 'Need a prior 7-night block' : `${sleepHoursDelta7 >= 0 ? '+' : ''}${sleepHoursDelta7.toFixed(1)}h vs prior 7`}</div>
     </div>
     <div class="hero-insight">
       <div class="k">${recentSleepDays.length ? `${recentSleepDays.filter(d => d.perf >= goals.sleepPerf).length}/${recentSleepDays.length}` : '—'}</div>
       <div class="t">Target Nights</div>
-      <div class="s">${sleepPerfDelta7 == null ? 'Target-hit count over last 7 nights' : `${sleepPerfDelta7 >= 0 ? '+' : ''}${Math.round(sleepPerfDelta7)} pts vs prior 7`}</div>
+      <div class="s">${sleepPerfDelta7 == null ? 'Nights at or above target' : `${sleepPerfDelta7 >= 0 ? '+' : ''}${Math.round(sleepPerfDelta7)} pts vs prior week`}</div>
     </div>
   `;
   document.getElementById('heroPulseTitle').textContent = current.drinkNights === 0 ? 'No drink nights in range' : `${current.drinkNights} drink night${current.drinkNights === 1 ? '' : 's'}`;
@@ -1284,7 +1290,7 @@ function renderCutInsightStrip(filteredDays, filteredSleep) {
   const plateau = plateauNoiseAssessment(filteredDays, filteredSleep);
   const scaleContext = recentScaleContext(getComparisonCurrentBaseDays(), 28);
   const energyBalance = energyBalanceSummary(filteredDays);
-  const activeTdeeProfile = workingTDEEProfile(filteredDays);
+  const activeTdeeProfile = historicalTDEEProfile(filteredDays);
   const fullBayesTdee = freshBayesianPosterior(getAnalyticsDays());
   const tdeeStability = tdeeStabilityProfile();
   const agreement = modelAgreementSummary(filteredDays, filteredSleep);
@@ -1402,7 +1408,7 @@ function renderExecutiveSummary() {
     ? `Excl. ${behaviorExclusions.text}.`
     : 'Eligible baseline days only.';
   const analyticsRangeDays = getAnalyticsDays();
-  const activeTdeeProfile = workingTDEEProfile(filteredDays);
+  const activeTdeeProfile = historicalTDEEProfile(filteredDays);
   const fullBayesTdee = freshBayesianPosterior(analyticsRangeDays);
   const currentBayesTdee = freshCurrentTDEE(analyticsRangeDays);
   const rollingBayesTdee = freshBayesianTimelinePoint(analyticsRangeDays);
@@ -1411,9 +1417,7 @@ function renderExecutiveSummary() {
   const activityTerms = tdeeActivityTerms(analyticsRangeDays);
   const baselineExclusions = baselineExclusionSummary(analyticsRangeDays);
   const coachTdee = endpointTDEEProfile(analyticsRangeDays);
-  const activeTdeeSource = activeTdeeProfile.source === 'bayesian_current'
-    ? 'partially pooled current-maintenance estimate'
-    : activeTdeeProfile.source === 'bayesian'
+  const activeTdeeSource = activeTdeeProfile.source === 'bayesian_historical'
     ? 'full-range Bayesian posterior'
     : activeTdeeProfile.source === 'bayesian_timeline'
       ? `rolling Bayesian estimate ending ${formatShortDate(activeTdeeProfile.posterior?.date || filteredDays[filteredDays.length - 1]?.date)}`
@@ -2194,67 +2198,28 @@ allCharts.caloriesChart = new Chart(document.getElementById('caloriesChart'), {
 });
 
 // =====================================================================
-// WATERFALL DEFICIT (uses estimated TDEE based on actual weight loss)
+// WATERFALL DEFICIT
 // =====================================================================
-// Estimate TDEE from recency-weighted effective intake plus the state-space filtered weight trend.
-// Exclude today from all TDEE analytics — partial days skew velocity estimates
-const analyticsDays = getAnalyticsDays();
-const cutBaselineDays = baselineAnalyticsDays(analyticsDays);
-const breakDays = analyticsDays.filter(isDietBreakDay);
-const overallTDEEProfile = estimateTDEEProfile(analyticsDays);
-const baselineCutTDEEProfile = workingTDEEProfile(cutBaselineDays.length ? cutBaselineDays : analyticsDays);
-const overallWorkingTDEEProfile = workingTDEEProfile(analyticsDays);
-const overallTDEEEnsemble = tdeeEnsembleProfile(analyticsDays);
-// Endpoint method: simple (first weight → last weight) / span — more stable than Kalman velocity
-// which gets pulled high by noisy day-to-day swings and water weight loss in early cut
-const endpointProfile = endpointTDEEProfile(analyticsDays);
-// Use the endpoint estimate as the anchor — it correctly reads ~2,450 kcal from the 81-day trend
-// The Kalman-velocity method inflates this to ~2,900+ when recent weight swings are large
-const estimatedTDEE = overallWorkingTDEEProfile.maintenance;
-const breakAvgIntake = breakDays.length ? Math.round(breakDays.reduce((s,d) => s + effectiveCalories(d), 0) / breakDays.length) : null;
-// Fixed ±150 kcal range — reflects real-world calorie tracking + measurement uncertainty,
-// not model disagreement between estimation methods
-const tdeeRange = overallWorkingTDEEProfile.source === 'bayesian'
-  ? {
-      low: overallWorkingTDEEProfile.rangeLow,
-      high: overallWorkingTDEEProfile.rangeHigh
-    }
-  : {
-      low: Math.min(overallWorkingTDEEProfile.rangeLow, baselineCutTDEEProfile.rangeLow),
-      high: Math.max(overallWorkingTDEEProfile.rangeHigh, baselineCutTDEEProfile.rangeHigh)
-    };
-
-let cumDeficit = 0;
-const waterfallData = allDays.map(d => {
-  const totalCalories = effectiveCalories(d);
-  cumDeficit += (estimatedTDEE - totalCalories);  // positive = deficit (ate less than TDEE)
-  return { date: d.date, cum: cumDeficit, totalCalories };
-});
-
-// Daily surplus/deficit per day (not cumulative)
-const dailyDelta = allDays.map(d => estimatedTDEE - effectiveCalories(d));
+// updateWaterfallChart fills the selected period from the same balance as Overview.
+const overallTDEEEnsemble = tdeeEnsembleProfile(getAnalyticsDays());
 
 allCharts.waterfallChart = new Chart(document.getElementById('waterfallChart'), {
   type: 'bar',
   data: {
-    labels: waterfallData.map(d => d.date.slice(5)),
+    labels: [],
     datasets: [
       {
         label: 'Cumulative Deficit',
-        data: waterfallData.map(d => d.cum),
-        backgroundColor: waterfallData.map(d => d.cum >= 0 ? 'rgba(52,211,153,0.7)' : 'rgba(248,113,113,0.7)'),
+        data: [],
         borderRadius: 2, borderSkipped: false,
         yAxisID: 'y'
       },
       {
         label: 'Daily Deficit/Surplus',
         type: 'line',
-        data: dailyDelta,
-        borderColor: dailyDelta.map(v => v >= 0 ? 'rgba(52,211,153,0.9)' : 'rgba(248,113,113,0.9)'),
+        data: [],
         segment: { borderColor: ctx => { const v = ctx.p0.parsed.y; return v >= 0 ? 'rgba(52,211,153,0.9)' : 'rgba(248,113,113,0.9)'; } },
         backgroundColor: 'transparent',
-        pointRadius: dailyDelta.map(v => Math.abs(v) > 800 ? 5 : 3),
-        pointBackgroundColor: dailyDelta.map(v => v >= 0 ? '#34d399' : '#f87171'),
         tension: 0.2, fill: false, borderWidth: 2,
         yAxisID: 'y2'
       }
@@ -2262,25 +2227,8 @@ allCharts.waterfallChart = new Chart(document.getElementById('waterfallChart'), 
   },
   options: {
     ...chartDefaults(),
-    onClick: (evt, elements) => { if (elements.length) openPanel(waterfallData[elements[0].index].date); },
     plugins: { ...chartDefaults().plugins,
-      rangeHighlights: vacationHighlightConfig(waterfallData.map(d => d.date)),
-      legend: { display: true, labels: { color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } },
-      tooltip: { ...chartDefaults().plugins.tooltip, callbacks: {
-        title: ctx => waterfallData[ctx[0].dataIndex].date,
-        label: ctx => {
-          if (ctx.datasetIndex === 0) {
-            const cum = ctx.parsed.y;
-            const lbsEquiv = (cum / 3500).toFixed(1);
-            const fatEquiv = weightValue(Math.abs(cum / 3500));
-            return [` Cumulative: ${cum > 0 ? '+' : ''}${energyLabel(cum)}`, ` ≈ ${fatEquiv} ${weightUnit()} fat loss`];
-          } else {
-            const v = ctx.parsed.y;
-            const day = waterfallData[ctx.dataIndex];
-            return [` Today: ${v > 0 ? '+' : ''}${energyLabel(v)} ${v >= 0 ? 'deficit' : 'surplus'}`, ` Ate ~${energyLabel(day.totalCalories)} incl. est. drinks vs ~${energyLabel(estimatedTDEE)} TDEE`];
-          }
-        }
-      }}
+      legend: { display: true, labels: { color:'#94a3b8', font:{size:11}, boxWidth:10, padding:14 } }
     },
     scales: {
       x: { ...chartDefaults().scales.x, ticks:{...TICK(),maxTicksLimit:20} },
@@ -3543,7 +3491,7 @@ function renderHeatmap() {
 
   const months = ACTIVE_MONTHS.map(m => ({ label: m.label, key: m.key, year: m.year, num: m.num, days: data[m.key] }));
   const heatmapRangeDays = getRangeDays();
-  const heatmapMaintenance = workingTDEEProfile(heatmapRangeDays).maintenance;
+  const heatmapMaintenance = historicalTDEEProfile(heatmapRangeDays).maintenance;
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || allDates[0] || YESTERDAY_ISO;
   const rangeEnd = allDates[end] || YESTERDAY_ISO;

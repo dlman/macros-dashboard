@@ -657,7 +657,7 @@ document.getElementById('weeklyReviewExportBtn').addEventListener('click', () =>
   const review = document.getElementById('weeklyReport');
   html2canvas(review, { backgroundColor: getComputedStyle(document.body).backgroundColor, scale: 2 }).then(canvas => {
     const link = document.createElement('a');
-    const rangeDays = getFilteredDays().slice(-7);
+    const rangeDays = displayedWeeklyReport.lastDays;
     const stamp = rangeDays.length ? `${rangeDays[0].date}_to_${rangeDays[rangeDays.length - 1].date}` : 'latest_week';
     link.download = `weekly_review_${stamp}.png`;
     link.href = canvas.toDataURL('image/png');
@@ -666,7 +666,7 @@ document.getElementById('weeklyReviewExportBtn').addEventListener('click', () =>
 });
 
 document.getElementById('weeklyMarkdownExportBtn').addEventListener('click', () => {
-  const md = generateWeeklyMarkdown();
+  const md = generateWeeklyMarkdown(displayedWeeklyReport);
   navigator.clipboard.writeText(md).then(() => {
     const btn = document.getElementById('weeklyMarkdownExportBtn');
     const orig = btn.textContent;
@@ -674,7 +674,7 @@ document.getElementById('weeklyMarkdownExportBtn').addEventListener('click', () 
     setTimeout(() => btn.textContent = orig, 2000);
   }).catch(() => {
     // Fallback: download as .md file
-    const blob = new Blob([generateWeeklyMarkdown()], { type: 'text/markdown' });
+    const blob = new Blob([md], { type: 'text/markdown' });
     const link = document.createElement('a');
     link.download = 'weekly_review.md';
     link.href = URL.createObjectURL(blob);
@@ -1302,13 +1302,17 @@ function updateCaloriesChart(months) {
 function updateWaterfallChart(days) {
   const compact = isCompactMobileViewport();
   const chart = allCharts.waterfallChart;
-  const baseTDEE = workingTDEEProfile(getAnalyticsDays()).maintenance;
-  let cum = 0;
-  const view = days.map(d => {
-    const totalCalories = effectiveCalories(d);
-    cum += (baseTDEE - totalCalories);
-    return { date: d.date, cum, delta: baseTDEE - totalCalories, calories: d.calories, totalCalories };
-  });
+  const balance = energyBalanceSummary(days);
+  const baseTDEE = balance?.maintenance;
+  const view = balance?.daily ?? [];
+  const title = document.getElementById('waterfallTitle');
+  const source = balance?.tdeeSource === 'bayesian_timeline' ? 'Rolling Bayesian'
+    : balance?.tdeeSource === 'bayesian_historical' ? 'Full-range Bayesian' : 'Estimated';
+  const interval = !compact && balance?.rangeLow != null && balance?.rangeHigh != null
+    ? ` (${energyLabel(balance.rangeLow)}–${energyLabel(balance.rangeHigh)})` : '';
+  title.textContent = balance
+    ? `Cumulative Calorie Deficit · ${source} TDEE ~${energyLabel(baseTDEE)}${interval}`
+    : 'Cumulative Calorie Deficit · No data';
   const viewByDate = Object.fromEntries(view.map(d => [d.date, d]));
   const dateKeys = chartDateKeysFor(view.map(d => d.date));
   const keyedView = dateKeys.map(date => viewByDate[date] || null);
@@ -1817,7 +1821,7 @@ function renderStepsCorrelations(days) {
   // Step-adjusted TDEE note — use last day of filtered range (already ≤ yesterday)
   if (corr.avgSteps != null) {
     const lastDay = days[days.length - 1];
-    const baseTDEE = workingTDEEProfile(getAnalyticsDays()).maintenance;
+    const baseTDEE = historicalTDEEProfile(days).maintenance;
     const adjustedTDEE = lastDay ? stepAdjustedTDEE(baseTDEE, lastDay.date) : null;
     const delta = adjustedTDEE != null ? adjustedTDEE - baseTDEE : null;
     const stepRecord = lastDay ? getStepRecordForDate(lastDay.date) : null;
@@ -1882,26 +1886,6 @@ function refreshDashboard() {
   safe(() => updateGlycogenChart(filteredDays), 'Glycogen Chart');
   safe(() => updateCaloriesChart(months), 'Calories Chart');
   safe(() => updateWaterfallChart(filteredDays), 'Waterfall Chart');
-  // Update TDEE display
-  {
-    const overallProfile = workingTDEEProfile(getAnalyticsDays());
-    const baselineDays = baselineAnalyticsDays(getAnalyticsDays());
-    const cuttingProfile = workingTDEEProfile(baselineDays.length ? baselineDays : getAnalyticsDays());
-    const usingBayes = overallProfile.source === 'bayesian';
-    const activeRange = usingBayes
-      ? { low: overallProfile.rangeLow, high: overallProfile.rangeHigh }
-      : {
-          low: Math.min(overallProfile.rangeLow, cuttingProfile.rangeLow),
-          high: Math.max(overallProfile.rangeHigh, cuttingProfile.rangeHigh)
-        };
-    document.getElementById('waterfallTitle').textContent = compact
-      ? (usingBayes
-        ? `Cumulative Calorie Deficit · Bayes TDEE ~${energyLabel(overallProfile.maintenance)}`
-        : `Cumulative Calorie Deficit · TDEE ~${energyLabel(overallProfile.maintenance)}`)
-      : (usingBayes
-        ? `Cumulative Calorie Deficit (Bayesian TDEE: ~${energyLabel(overallProfile.maintenance)}, 68% range: ${energyLabel(activeRange.low)}–${energyLabel(activeRange.high)}, baseline-cut fallback: ~${energyLabel(cuttingProfile.maintenance)})`
-        : `Cumulative Calorie Deficit (TDEE: ~${energyLabel(overallProfile.maintenance)}, baseline-cut fallback: ~${energyLabel(cuttingProfile.maintenance)}, range: ${energyLabel(activeRange.low)}–${energyLabel(activeRange.high)})`);
-  }
   safe(() => updateMacroChart(months), 'Macro Chart');
   safe(() => updateMacroStackedChart(filteredDays), 'Macro Stacked Chart');
   safe(() => updateDonutCharts(months), 'Donut Charts');
