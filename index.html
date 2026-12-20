@@ -14,7 +14,7 @@
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
-<link rel="stylesheet" href="./styles.css?v=43dd1a81fd11">
+<link rel="stylesheet" href="./styles.css?v=82ae1cc18796">
 </head>
 <body>
 
@@ -223,14 +223,17 @@
     <div class="heatmap-container" id="progressHeatmapSection">
       <div class="heatmap-header">
         <h3>📅 Daily Heatmap</h3>
-        <div class="metric-tabs" id="heatmapTabs">
+        <div class="metric-tabs" id="heatmapTabs" role="group" aria-label="Heatmap metric">
           <button class="mtab active" data-hm="calories">Calories</button>
           <button class="mtab" data-hm="protein">Protein</button>
           <button class="mtab" data-hm="sleepPerf">Sleep %</button>
           <button class="mtab" data-hm="weight">Weight Δ</button>
+          <button class="mtab" data-hm="alcohol">Alcohol</button>
         </div>
       </div>
-      <div class="heatmap-grid" id="heatmapGrid"></div>
+      <div class="heatmap-scroll">
+        <div class="heatmap-grid" id="heatmapGrid"></div>
+      </div>
       <div class="heatmap-legend" id="heatmapLegend"></div>
     </div>
   </details>
@@ -807,9 +810,9 @@
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
 <script defer src="./js/data.js?v=e63aaf6580e7"></script>
-<script defer src="./js/core.js?v=16ed4f3cf111"></script>
+<script defer src="./js/core.js?v=82c230be8252"></script>
 <script defer src="./js/weekly-planning.js?v=028787972683"></script>
 <script defer src="./js/weekly-planning-ui.js?v=170e855d097d"></script>
-<script defer src="./js/charts.js?v=869f461be54a"></script>
-<script defer src="./js/interactions.js?v=7ded373b967c"></script>
+<script defer src="./js/charts.js?v=e8c4a15d76e3"></script>
+<script defer src="./js/interactions.js?v=841d83511380"></script>
 </body></html>

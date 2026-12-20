@@ -17,6 +17,7 @@ class DrinkParserTests(unittest.TestCase):
         for fixture, js_result in zip(fixtures, js['fixtures'], strict=True):
             with self.subTest(text=fixture['text']):
                 result = parse_drinks(fixture['text'])
+                self.assertEqual(result['count'], fixture['count'])
                 self.assertEqual(result['calories'], fixture['calories'])
                 self.assertEqual(result['needsReview'], fixture['review'])
                 self.assertEqual(result['unparsed'], fixture.get('unparsed', []))

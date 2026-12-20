@@ -90,7 +90,7 @@ DRINK_RULES = [
 
 def parse_drinks(drinks):
     """Mirror JS parseDrinks, including provisional estimates and review reasons."""
-    result = {'calories': 0, 'needsReview': False, 'assumptions': [], 'unparsed': []}
+    result = {'count': 0, 'calories': 0, 'needsReview': False, 'assumptions': [], 'unparsed': []}
     text = re.sub(r'\s+', ' ', str(drinks if drinks is not None else '')).lower().strip()
     counts = dict(a=1, an=1, one=1, two=2, three=3, four=4, five=5,
                   six=6, seven=7, eight=8, nine=9, ten=10, half=0.5)
@@ -120,12 +120,15 @@ def parse_drinks(drinks):
             result['calories'] += 140
             result['unparsed'].append(part)
             continue
+        result['count'] += count
         result['calories'] += count * rule[1]
         if count > 0:
             if not match and not bare_count:
                 result['assumptions'].append('quantity_one')
             if rule[2]:
                 result['assumptions'].append(rule[2])
+    if result['unparsed']:
+        result['count'] = None
     # Match JS Math.round for nonnegative calorie totals, not Python's ties-to-even.
     result['calories'] = int(np.floor(result['calories'] + 0.5))
     result['assumptions'] = list(dict.fromkeys(result['assumptions']))

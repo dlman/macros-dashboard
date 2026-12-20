@@ -52,7 +52,6 @@ function openPanel(dateStr) {
   badges.innerHTML = '';
   if (day.weight) badges.innerHTML += `<span class="pill weight">⚖️ ${weightLabel(day.weight)}</span>`;
   if (day.lifting === 'Y') badges.innerHTML += `<span class="pill lift">🏋️ Lifted</span>`;
-  if (day.drinks) badges.innerHTML += `<span class="pill drink">🍹 ${day.drinks}</span>`;
   if (sleep) badges.innerHTML += `<span class="pill sleep">😴 ${sleep.efficiency}% efficiency</span>`;
 
   // Protein per lb
@@ -63,6 +62,12 @@ function openPanel(dateStr) {
   // Drink calorie estimate breakdown
   const drinkEstimate = parseDrinks(day.drinks);
   const drinkCalEst = drinkEstimate.calories;
+  if (drinkEstimate.count !== 0) {
+    const badge = document.createElement('span');
+    badge.className = 'pill drink';
+    badge.textContent = `🍹 ${drinkLogLabel(day.drinks, drinkEstimate)}`;
+    badges.appendChild(badge);
+  }
   if (drinkCalEst > 0) {
     const effectiveCal = effectiveCalories(day);
     badges.innerHTML += `<span class="pill" style="background:rgba(239,68,68,0.15);color:#ef4444;">🔥 ~${energyLabel(drinkCalEst)} drink cals · ~${energyLabel(effectiveCal)} effective total</span>`;

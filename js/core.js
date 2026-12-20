@@ -1778,7 +1778,7 @@ function sleepDebt(days = sleepData) {
 
 // Keep serving rules and parsing behavior in sync with update_bayes.py; shared fixtures enforce parity.
 function parseDrinks(drinks) {
-  const result = { calories: 0, needsReview: false, assumptions: [], unparsed: [] };
+  const result = { count: 0, calories: 0, needsReview: false, assumptions: [], unparsed: [] };
   const text = String(drinks ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
   const counts = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5,
     six: 6, seven: 7, eight: 8, nine: 9, ten: 10, half: 0.5 };
@@ -1813,16 +1813,33 @@ function parseDrinks(drinks) {
       result.unparsed.push(part);
       continue;
     }
+    result.count += count;
     result.calories += count * rule[1];
     if (count > 0) {
       if (!match && !bareCount) result.assumptions.push('quantity_one');
       if (rule[2]) result.assumptions.push(rule[2]);
     }
   }
+  // A provisional calorie estimate doesn't tell us how many drinks were logged.
+  if (result.unparsed.length) result.count = null;
   result.calories = Math.round(result.calories);
   result.assumptions = [...new Set(result.assumptions)];
   result.needsReview = !!(result.assumptions.length || result.unparsed.length);
   return result;
+}
+
+function drinkCountLabel(estimate) {
+  if (estimate.count == null) return '?';
+  const approximate = estimate.assumptions.includes('quantity_one');
+  return (approximate ? '~' : '') + Number(estimate.count.toFixed(2));
+}
+
+function drinkLogLabel(drinks, estimate) {
+  if (estimate.count === 0) return 'No drinks logged';
+  const raw = String(drinks).trim();
+  const total = estimate.count == null ? 'Unknown quantity'
+    : `${drinkCountLabel(estimate)} ${estimate.count === 1 ? 'drink' : 'drinks'}`;
+  return raw === String(estimate.count) || raw.toLowerCase() === total ? total : `${total} · ${raw}`;
 }
 
 function estimateDrinkCalories(drinks) {

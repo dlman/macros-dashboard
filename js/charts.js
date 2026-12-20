@@ -3505,6 +3505,37 @@ function runScenarioPlanner() {
 // =====================================================================
 let heatmapMetric = 'calories';
 
+// Keep a fixed scale so the same quantity has the same shade across date ranges.
+const drinkColors = [
+  'var(--bg-toggle)', '#ffe6a3', '#ffd080', '#ffb363', '#ff9550', '#fa7641',
+  '#ed593b', '#cd3934', '#b52739', '#971c3b', '#761535'
+];
+
+function shadeDrinkCount(cell, count) {
+  cell.classList.add('drink-cell');
+  if (count == null) {
+    cell.classList.add('unknown-count');
+    return;
+  }
+  // Fractions below one still need a light fill against the dark theme.
+  const level = Math.min(count, drinkColors.length - 1);
+  const lower = Math.floor(level);
+  cell.style.background = level === lower ? drinkColors[level]
+    : `color-mix(in srgb, ${lower ? drinkColors[lower] : '#fff4d6'}, ${drinkColors[lower + 1]} ${(level - lower) * 100}%)`;
+  if (level > 0) cell.style.color = level < 6.5 ? '#240e05' : '#fff';
+}
+
+function renderDrinkLegend(legend) {
+  legend.innerHTML = '<span>Drinks logged</span><div class="drink-scale"></div><span class="missing-key">No data</span>';
+  const scale = legend.querySelector('.drink-scale');
+  drinkColors.forEach((_, count) => {
+    const swatch = document.createElement('div');
+    shadeDrinkCount(swatch, count);
+    swatch.textContent = count === drinkColors.length - 1 ? `${count}+` : count;
+    scale.appendChild(swatch);
+  });
+}
+
 function renderHeatmap() {
   const grid = document.getElementById('heatmapGrid');
   const legend = document.getElementById('heatmapLegend');
@@ -3512,8 +3543,7 @@ function renderHeatmap() {
   legend.innerHTML = '';
 
   const months = ACTIVE_MONTHS.map(m => ({ label: m.label, key: m.key, year: m.year, num: m.num, days: data[m.key] }));
-  const heatmapRangeDays = getRangeDays();
-  const heatmapMaintenance = historicalTDEEProfile(heatmapRangeDays).maintenance;
+  const heatmapMaintenance = heatmapMetric === 'calories' ? historicalTDEEProfile(getRangeDays()).maintenance : null;
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || allDates[0] || YESTERDAY_ISO;
   const rangeEnd = allDates[end] || YESTERDAY_ISO;
@@ -3571,8 +3601,10 @@ function renderHeatmap() {
       const sleep = sleepByDate[date] || null;
       const inferredVacation = !d && isVacationDate(date);
       const inRange = isCalendarDateInRange(date);
+      const drinks = d && heatmapMetric === 'alcohol' ? parseDrinks(d.drinks) : null;
       let val = null;
-      if (d && heatmapMetric === 'calories') val = effectiveCalories(d) - heatmapMaintenance;
+      if (drinks) val = drinks.count;
+      else if (d && heatmapMetric === 'calories') val = effectiveCalories(d) - heatmapMaintenance;
       else if (d && heatmapMetric === 'protein') val = d.protein;
       else if (heatmapMetric === 'sleepPerf') { if (sleep) val = sleep.perf; }
       else if (d && heatmapMetric === 'weight') {
@@ -3586,20 +3618,31 @@ function renderHeatmap() {
 
       const cell = document.createElement('div');
       cell.className = 'heatmap-cell'
-        + (val == null ? ' empty' : '')
+        + (val == null && !drinks ? ' empty' : '')
         + (inRange ? '' : ' out-of-range')
         + (inferredVacation ? ' vacation-gap' : '');
-      const bg = cellColor(val, date);
-      if (bg) cell.style.background = bg;
-      cell.title = `${date}: ${val != null ? val : inferredVacation ? 'vacation' : 'no data'}`;
+      if (drinks) {
+        shadeDrinkCount(cell, val);
+        if (val !== 0) {
+          cell.textContent = drinkCountLabel(drinks);
+          if (cell.textContent.length > 3) cell.classList.add('compact-count');
+        }
+      } else {
+        const bg = cellColor(val, date);
+        if (bg) cell.style.background = bg;
+      }
+      const drinkLabel = drinks && drinkLogLabel(d.drinks, drinks);
+      cell.title = `${date}: ${drinkLabel ?? val ?? (inferredVacation ? 'vacation' : 'no data')}`;
       cell.dataset.date = date;
 
-      if (val != null) {
+      if (val != null || drinks) {
         if (d) cell.addEventListener('click', () => openPanel(d.date));
         cell.addEventListener('mouseenter', (e) => {
+          if (window.matchMedia('(hover: none)').matches) return;
           const tt = document.getElementById('hmTooltip');
           let label = '';
-          if (heatmapMetric === 'calories' && d) {
+          if (drinks) label = drinkLabel;
+          else if (heatmapMetric === 'calories' && d) {
             const effective = effectiveCalories(d);
             const delta = effective - heatmapMaintenance;
             label = `${energyLabel(effective)} effective (${delta > 0 ? '+' : ''}${energyLabel(delta)} vs maint)`;
@@ -3615,8 +3658,9 @@ function renderHeatmap() {
           if (inferredVacation && !d) label += `${label ? ' · ' : ''}Vacation day`;
           tt.textContent = `${date.slice(5)} — ${label}`;
           tt.style.display = 'block';
-          tt.style.left = e.clientX + 12 + 'px';
-          tt.style.top = e.clientY - 30 + 'px';
+          tt.style.left = '0px';
+          tt.style.left = Math.min(e.clientX + 12, window.innerWidth - tt.offsetWidth - 8) + 'px';
+          tt.style.top = Math.max(8, e.clientY - tt.offsetHeight - 8) + 'px';
         });
         cell.addEventListener('mouseleave', () => { document.getElementById('hmTooltip').style.display = 'none'; });
       } else if (inferredVacation) {
@@ -3635,6 +3679,10 @@ function renderHeatmap() {
   });
 
   // Legend
+  if (heatmapMetric === 'alcohol') {
+    renderDrinkLegend(legend);
+    return;
+  }
   legend.innerHTML = `<span>Less favorable</span>`;
   for (let i = 0; i < heatmapStops.length; i++) {
     const el = document.createElement('div');
@@ -3646,9 +3694,12 @@ function renderHeatmap() {
 }
 
 document.querySelectorAll('#heatmapTabs .mtab').forEach(btn => {
+  btn.setAttribute('aria-pressed', String(btn.dataset.hm === heatmapMetric));
   btn.addEventListener('click', () => {
-    document.querySelectorAll('#heatmapTabs .mtab').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
+    document.querySelectorAll('#heatmapTabs .mtab').forEach(b => {
+      b.classList.toggle('active', b === btn);
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
     heatmapMetric = btn.dataset.hm;
     renderHeatmap();
   });
