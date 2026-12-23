@@ -8,7 +8,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', 'js', file), 'ut
 const core = read('core.js');
 const interactions = read('interactions.js');
 
-function fixture() {
+function fixture(configure = () => {}) {
   const days = Array.from({ length: 28 }, (_, i) => ({
     date: '2025-08-' + String(i + 1).padStart(2, '0'),
     calories: i < 21 ? 1700 : 1756, protein: i < 21 ? 100 : 160,
@@ -25,6 +25,7 @@ function fixture() {
       tdeePosterior: {...profile, mean: 2500}, currentTDEE: {...profile, mean: 2450}
     }
   };
+  configure(dashboardData, days);
   const context = vm.createContext({ console, window: { dashboardData, matchMedia: () => ({matches: false}) },
     localStorage: { getItem: () => null }, document: { getElementById: () => null } });
   const run = source => vm.runInContext(source, context);
@@ -32,6 +33,54 @@ function fixture() {
   run('rangeStartIdx = 21; rangeEndIdx = 27;');
   return run;
 }
+
+test('a morning macro snapshot stays partial after midnight until nutrition sync advances', () => {
+  function snapshot(cutoff) {
+    return fixture((feed, days) => {
+      feed.macrosCompleteThrough = cutoff;
+      days.at(-1).calories = 160;
+    });
+  }
+  const early = snapshot('2025-08-27');
+  assert.equal(early('allDates.at(-1)'), '2025-08-27');
+  assert.equal(early('dashboardFreshnessStatuses()[0].latestDate'), '2025-08-27');
+  assert.equal(early('weeklyReviewPeriods(allDays).lastDays[0].date'), '2025-08-21');
+  assert.equal(early('macroByDate["2025-08-28"]'), undefined);
+  const planning = read('weekly-planning-ui.js');
+  early(planning.slice(planning.indexOf('function planningDays('), planning.indexOf('function currentPlanningModel(')));
+  early('const planningToday = () => "2025-08-28"');
+  assert.equal(early('planningDays("2025-08-28").at(-1).calories'), 160);
+  const later = snapshot('2025-08-28');
+  assert.equal(later('weeklyReviewPeriods(allDays).lastDays.at(-1).calories'), 160);
+});
+
+test('below maintenance compares food and alcohol to the last valid Bayesian estimate', () => {
+  const run = fixture((feed, days) => {
+    feed.macrosCompleteThrough = '2025-08-28';
+    feed.bayesian.currentTDEE.date = '2025-08-27';
+    feed.bayesian.tdeeTimeline.at(-1).date = '2025-08-27';
+    days[23].calories = 2400; // Plus one whiskey exceeds maintenance.
+    days[24].calories = 2450; // Exactly at maintenance counts.
+  });
+  const result = run('intakeMaintenanceComparison(getFilteredDays())');
+  assert.equal(result.maintenance, 2450);
+  assert.equal(result.date, '2025-08-27');
+  assert.equal(result.count, 6);
+  assert.equal(result.source, 'Bayesian');
+  assert.equal(run('intakeMaintenanceComparison(allDays.slice(14, 21)).maintenance'), 2300);
+  assert.equal(run('intakeMaintenanceComparison(allDays.slice(0, 7))'), null);
+  assert.equal(run('intakeMaintenanceComparison([])'), null);
+});
+
+test('an unavailable model never turns the selected week into its own threshold', () => {
+  const run = fixture();
+  run('window.dashboardData.bayesian.currentTDEE.mean = NaN');
+  assert.equal(run('intakeMaintenanceComparison(getFilteredDays()).maintenance'), 2400);
+  run('window.dashboardData.bayesian.tdeeTimeline.at(-1).nObs = 2');
+  assert.equal(run('intakeMaintenanceComparison(getFilteredDays()).maintenance'), 2300);
+  run('window.dashboardData.bayesian = null');
+  assert.equal(run('intakeMaintenanceComparison(getFilteredDays())'), null);
+});
 
 test('short selections use the rolling estimate trained through their own end date', () => {
   const run = fixture();

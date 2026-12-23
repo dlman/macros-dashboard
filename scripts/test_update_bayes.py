@@ -25,6 +25,19 @@ from copy import deepcopy
 
 
 class BayesianTdeeSegmentationTests(unittest.TestCase):
+    def test_macro_snapshot_keeps_partial_day_out_of_later_model_rebuilds(self):
+        source = '''const data = {"2026-12":[
+          {date:"2026-12-21",protein:26,carbs:11,fat:1,calories:160,weight:145,lifting:null,drinks:null},
+          {date:"2026-12-22",protein:160,carbs:140,fat:70,calories:1800,weight:145,lifting:null,drinks:null}
+        ]};
+        window.dashboardData.macrosCompleteThrough = "2026-12-21";'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data.js"
+            path.write_text(source)
+            days, _, _, raw = parse_data_js(path)
+        self.assertEqual([(day["date"], day["calories"]) for day in days], [("2026-12-21", 160)])
+        self.assertEqual(raw, source)
+
     def test_data_parser_converts_incline_energy_to_activity_equivalent_steps(self):
         source = '''(() => {
 const data = {};
@@ -42,7 +55,8 @@ const vacationDates = [];
         self.assertEqual(steps["2026-11-08"], 5450)
 
     def test_data_js_update_is_idempotent(self):
-        source = "(() => {\nwindow.dashboardData = { data: {}, sleepData: [], stepsData: [] };\n})();\n"
+        source = ('(() => {\nwindow.dashboardData = { data: {}, sleepData: [], stepsData: [] };\n'
+                  'window.dashboardData.macrosCompleteThrough = "2026-12-21";\n})();\n')
         posterior = {
             "mean": 2500,
             "sigma": 150,
@@ -60,6 +74,7 @@ const vacationDates = [];
                 update_data_js(path, first, posterior, [], {"mean": 2450}, {"mae": 0.8})
                 second = path.read_text()
         self.assertEqual(first, second)
+        self.assertEqual(second.count('macrosCompleteThrough = "2026-12-21"'), 1)
         self.assertNotIn('gpWeightTrend', first)
         self.assertIn('currentTDEE', first)
         self.assertIn('backtest', first)

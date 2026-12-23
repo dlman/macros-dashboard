@@ -886,11 +886,10 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   const lag = getLagMetrics(filteredDays, filteredSleep);
   const { lastDays: recentCalDays, prevWeek: priorCalDays,
     lastSleep: recentSleepDays, prevSleep: priorSleepDays } = weeklyReviewPeriods(filteredDays);
-  const activeMaintenance = historicalTDEEProfile(recentCalDays).maintenance;
+  const maintenanceComparison = intakeMaintenanceComparison(recentCalDays);
   const recentCalAvg = avgEffectiveCalories(recentCalDays);
   const priorCalAvg = avgEffectiveCalories(priorCalDays);
   const calDelta7 = recentCalAvg != null && priorCalAvg != null ? recentCalAvg - priorCalAvg : null;
-  const recentBelowMaintenance = recentCalDays.filter(d => effectiveCalories(d) <= activeMaintenance).length;
   const recentSleepPerf = avgOrNull(recentSleepDays, 'perf');
   const priorSleepPerf = avgOrNull(priorSleepDays, 'perf');
   const sleepPerfDelta7 = recentSleepPerf != null && priorSleepPerf != null ? recentSleepPerf - priorSleepPerf : null;
@@ -928,9 +927,11 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
       <div class="s">${calDelta7 == null ? 'Need two full 7-day blocks' : calDelta7 === 0 ? 'Unchanged vs prior 7' : `${calDelta7 < 0 ? 'Down' : 'Up'} ${energyLabel(Math.abs(calDelta7))} vs prior 7`}</div>
     </div>
     <div class="hero-insight">
-      <div class="k">${recentCalDays.length ? `${recentBelowMaintenance}/${recentCalDays.length}` : '—'}</div>
-      <div class="t">Below Maint</div>
-      <div class="s">${recentCalDays.length ? `At or under ~${energyLabel(activeMaintenance)}/day` : 'Need intake data'}</div>
+      <div class="k">${maintenanceComparison ? `${maintenanceComparison.count}/${recentCalDays.length}` : '—'}</div>
+      <div class="t">At or below maint.</div>
+      <div class="s">${maintenanceComparison
+        ? `${energyLabel(maintenanceComparison.maintenance)}/day<br>${maintenanceComparison.source} · ${formatShortDate(maintenanceComparison.date)}`
+        : recentCalDays.length ? 'No maintenance estimate yet' : 'Need intake data'}</div>
     </div>
   `;
   document.getElementById('heroSleepValue').textContent = current.avgSleepPerf != null ? `${Math.round(current.avgSleepPerf)}%` : '—';

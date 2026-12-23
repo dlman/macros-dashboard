@@ -31,6 +31,10 @@ This repo is set up to publish the dashboard from the root `index.html` file on 
 
 ## Private Google Sheets Sync
 
+Each nutrition sync saves the previous Pacific calendar day as the last completed day. The weekly planner can show today's food so far. Averages and maintenance calculations wait for a nutrition sync after midnight, even if the browser date changes or a steps update rebuilds the model. A low calorie count alone never excludes a day.
+
+The Overview intake card compares food and drink calories against the latest available Bayesian maintenance estimate dated on or before the end of the selected entries. It shows the estimate date and leaves the comparison blank when no suitable model exists.
+
 The repo now includes [scripts/sync_google_sheets.py](/Users/dickson/Desktop/macros-dashboard/scripts/sync_google_sheets.py) so we can pull private sheet data into [js/data.js](/Users/dickson/Desktop/macros-dashboard/js/data.js) without making the sheet public.
 
 ### Expected setup

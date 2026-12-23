@@ -38,6 +38,7 @@ from sync_google_sheets import (
     parse_existing_recovery_data,
     parse_existing_sleep_data,
     parse_existing_steps_data,
+    parse_macro_cutoff,
     render_data_js,
 )
 
@@ -425,6 +426,7 @@ def main() -> None:
         existing_recovery,
         existing_vacation_dates,
         bayes_block,
+        parse_macro_cutoff(output_path.read_text(encoding="utf-8")),
     )
 
     latest = updates[-1]

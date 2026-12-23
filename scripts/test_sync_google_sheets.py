@@ -4,9 +4,11 @@ import json
 import tempfile
 import unittest
 from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path
 
-from sync_google_sheets import apply_csv_to_bucket, monthly_csv_urls, parse_existing_macro_data, render_data_js
+from sync_google_sheets import (apply_csv_to_bucket, last_completed_macro_date, monthly_csv_urls,
+                                parse_existing_macro_data, render_data_js)
 
 
 HEADERS = ["Date", "Protein", "Carbs", "Fat", "Calories", "Weight", "Lifting", "Drinks", "Notes"]
@@ -25,6 +27,17 @@ def stored_row(date: str) -> OrderedDict:
 
 
 class GoogleSheetsSyncSafetyTests(unittest.TestCase):
+    def test_cutoff_is_the_day_before_the_sync_in_pacific_time(self):
+        for timestamp, expected in [
+            ("2026-12-22T17:34:52+00:00", "2026-12-21"),
+            ("2026-12-23T07:59:59+00:00", "2026-12-21"),
+            ("2026-12-23T08:00:00+00:00", "2026-12-22"),
+            ("2026-07-01T07:00:00+00:00", "2026-06-30"),
+            ("2027-01-01T12:00:00+00:00", "2026-12-31"),
+        ]:
+            with self.subTest(timestamp=timestamp):
+                self.assertEqual(last_completed_macro_date(datetime.fromisoformat(timestamp)), expected)
+
     def test_optional_csv_links_add_new_year_without_changing_defaults(self):
         url = "https://docs.google.com/spreadsheets/d/e/EXAMPLE/pub?gid=123&output=csv"
         self.assertEqual(monthly_csv_urls(json.dumps({"2027-01": url}))["2027-01"], url)

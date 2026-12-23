@@ -14,8 +14,10 @@ function planningToday() {
 }
 
 function planningDays(endDate) {
+  const today = planningToday();
+  const todayLog = syncedMacros[monthKey(today)]?.find(day => day.date === today);
   return dateKeysBetween(allDates[0] || endDate, endDate).map(date => {
-    const day = macroByDate[date];
+    const day = date === today ? todayLog : macroByDate[date];
     return {
       ...day, date,
       drinkCalories: day ? estimateDrinkCalories(day.drinks) : null,

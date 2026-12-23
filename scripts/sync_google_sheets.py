@@ -27,11 +27,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
 
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_JS_PATH = ROOT / "js" / "data.js"
+MACRO_TIMEZONE = ZoneInfo("America/Los_Angeles")
+
+
+def last_completed_macro_date(now: datetime | None = None) -> str:
+    """Only a new nutrition fetch can confirm the previous local day's log."""
+    local = now.astimezone(MACRO_TIMEZONE) if now is not None else datetime.now(MACRO_TIMEZONE)
+    return (local.date() - timedelta(days=1)).isoformat()
+
+
+def parse_macro_cutoff(src: str) -> str | None:
+    match = re.search(r'window\.dashboardData\.macrosCompleteThrough = "(\d{4}-\d{2}-\d{2})";', src)
+    return match[1] if match else None
 
 # ─── Published CSV URLs ────────────────────────────────────────────────────────
 # Additional monthly tabs can be configured without modifying this file.
@@ -435,6 +448,7 @@ def render_data_js(
     recovery_rows: list[Any],
     vacation_dates: list[str],
     bayes_block: str,
+    macros_complete_through: str | None = None,
 ) -> str:
     macro_lines = []
     for month, entries in macro_buckets.items():
@@ -456,6 +470,8 @@ def render_data_js(
         + "const vacationDates = [" + vacation_ser + "];\n\n"
         + "window.dashboardData = { data, sleepData, stepsData, recoveryData, vacationDates };\n"
         + (bayes_block if bayes_block else "")
+        + (f"window.dashboardData.macrosCompleteThrough = {json.dumps(macros_complete_through)};\n"
+           if macros_complete_through else "")
         + "\n})();\n"
     )
 
@@ -481,6 +497,8 @@ def main() -> None:
     bayes_block       = extract_bayes_block(output_path)
 
     urls = monthly_csv_urls(os.environ.get("MACROS_CSV_URLS_JSON", ""))
+    # Capture this before fetching, even if a slow sync crosses Pacific midnight.
+    complete_through = last_completed_macro_date()
     print(f"\nFetching {len(urls)} published CSV tab(s) …")
     vacation_dates: list[str] = []
     for month_key, url in urls.items():
@@ -493,7 +511,9 @@ def main() -> None:
             raise SystemExit(f"Unable to download {month_key} CSV ({type(exc).__name__})") from None
         vacation_dates.extend(apply_csv_to_bucket(macro_buckets, rows, month_key, args.allow_shrink))
 
-    output = render_data_js(macro_buckets, existing_sleep, existing_steps, existing_recovery, vacation_dates, bayes_block)
+    output = render_data_js(macro_buckets, existing_sleep, existing_steps, existing_recovery,
+                            vacation_dates, bayes_block, complete_through)
+    print(f"Macro days complete through {complete_through} (Pacific time)")
 
     if args.dry_run:
         print("\n--- DRY RUN: would write ---")

@@ -2,10 +2,11 @@
 
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from sync_google_sheets import parse_existing_steps_data, render_data_js
-from sync_steps import _load_apple_health_export, _load_payload_entries, merge_steps
+from sync_google_sheets import parse_existing_steps_data, parse_macro_cutoff, render_data_js
+from sync_steps import _load_apple_health_export, _load_payload_entries, main, merge_steps
 
 
 def record(source: str, start: str, end: str, value: int) -> str:
@@ -23,6 +24,16 @@ def distance_record(source: str, start: str, end: str, value: float, unit: str =
 
 
 class AppleHealthStepMergeTests(unittest.TestCase):
+    def test_step_sync_does_not_advance_macro_cutoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "data.js"
+            path.write_text(render_data_js({}, [], [], [], [], "", "2026-12-21"))
+            with patch("sys.argv", ["sync_steps.py", "--output", str(path),
+                                    "--payload-json", '{"date":"2026-12-23","steps":8500}']):
+                main()
+            self.assertEqual(parse_macro_cutoff(path.read_text()), "2026-12-21")
+            self.assertEqual(parse_existing_steps_data(path)[0]["date"], "2026-12-23")
+
     def write_export(self, records: list[str]) -> str:
         temp = tempfile.NamedTemporaryFile(mode="w", suffix=".xml", delete=False, encoding="utf-8")
         with temp:

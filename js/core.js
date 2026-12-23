@@ -147,7 +147,14 @@ function applyTheme(preference = themePreference) {
   document.documentElement.setAttribute('data-theme', resolvedTheme(preference));
 }
 
-const { data, sleepData, stepsData, recoveryData = [], vacationDates = [] } = window.dashboardData;
+const { data: syncedMacros, sleepData, stepsData, recoveryData = [], vacationDates = [] } = window.dashboardData;
+// A morning snapshot is still partial after midnight. Only a new macro sync
+// can advance this date. Older builds recorded their cutoff in the full model.
+const macrosCompleteThrough = window.dashboardData.macrosCompleteThrough
+  ?? window.dashboardData.bayesian?.tdeePosterior?.date;
+const data = Object.fromEntries(Object.entries(syncedMacros).map(([month, rows]) => [
+  month, macrosCompleteThrough ? rows.filter(day => day.date <= macrosCompleteThrough) : rows
+]));
 const DATA_MONTH_KEYS = Object.keys(data)
   .filter(key => /^\d{4}-(?:0[1-9]|1[0-2])$/.test(key))
   .sort();
@@ -2172,6 +2179,25 @@ function weeklyReviewPeriods(days) {
     day.date >= block[0].date && day.date <= block.at(-1).date
   )).slice(-7) : [];
   return { lastDays, prevWeek, lastSleep: nights(lastDays), prevSleep: nights(prevWeek) };
+}
+
+// The week being scored should never set its own maintenance threshold.
+function intakeMaintenanceComparison(days) {
+  const end = days.at(-1)?.date;
+  const model = window.dashboardData.bayesian;
+  if (!end || !model) return null;
+  const usable = point => point?.date && point.date <= end && Number.isFinite(point.mean) && point.mean > 0;
+  const rolling = model.tdeeTimeline?.findLast(point => usable(point) && point.nObs >= 5);
+  const current = model.currentTDEE;
+  const useCurrent = usable(current) && (!rolling || current.date >= rolling.date);
+  const estimate = useCurrent ? current : rolling;
+  if (!estimate) return null;
+  return {
+    date: estimate.date,
+    source: useCurrent ? 'Bayesian' : 'Rolling Bayesian',
+    maintenance: estimate.mean,
+    count: days.filter(day => effectiveCalories(day) <= estimate.mean).length
+  };
 }
 
 function generateWeeklyReport() {

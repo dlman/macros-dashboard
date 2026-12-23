@@ -12,6 +12,7 @@ import re, json, sys
 import numpy as np
 from datetime import datetime, timedelta
 from functools import lru_cache
+from scripts.sync_google_sheets import parse_macro_cutoff
 
 KCAL_PER_STEP = 0.04
 
@@ -23,6 +24,7 @@ KCAL_PER_STEP = 0.04
 def parse_data_js(path):
     with open(path, encoding='utf-8') as f:
         src = f.read()
+    cutoff = parse_macro_cutoff(src)
 
     # Match every day entry (handles optional notes field)
     day_re = re.compile(
@@ -47,6 +49,8 @@ def parse_data_js(path):
     days = []
     for m in day_re.finditer(src):
         date, protein, carbs, fat, calories, weight, lifting, drinks = m.groups()
+        if cutoff and date > cutoff:
+            continue
         days.append({
             'date':     date,
             'protein':  maybe_num(protein),
@@ -976,8 +980,8 @@ def tdee_logging_sensitivity(days, steps_map, base_profile, excluded_dates=None)
     }
 
 
-def bayesian_tdee(days, steps_map, excluded_dates=None):
-    profile = bayesian_tdee_profile(days, steps_map, excluded_dates=excluded_dates)
+def bayesian_tdee(days, steps_map, excluded_dates=None, end_date=None):
+    profile = bayesian_tdee_profile(days, steps_map, excluded_dates=excluded_dates, end_date=end_date)
     profile['loggingSensitivity'] = tdee_logging_sensitivity(days, steps_map, profile, excluded_dates)
     return profile
 
@@ -1173,7 +1177,7 @@ def update_data_js(path, src, bayes_tdee_result, tdee_timeline, current_tdee=Non
         flags=re.DOTALL,
     )
     src = re.sub(
-        r'(window\.dashboardData\s*=\s*\{[^;\n]*\};)\s*(?=\}\)\(\);\s*$)',
+        r'(window\.dashboardData\s*=\s*\{[^;\n]*\};)\s*(?=window\.dashboardData\.macrosCompleteThrough|\}\)\(\);\s*$)',
         r'\1\n',
         src,
         count=1,
@@ -1254,7 +1258,7 @@ if __name__ == '__main__':
     excluded_dates = default_tdee_exclusions(vacation_dates)
 
     print("\n── Bayesian TDEE (full-trajectory regression) ───────────")
-    bt = bayesian_tdee(days, steps_map, excluded_dates)
+    bt = bayesian_tdee(days, steps_map, excluded_dates, end_date=parse_macro_cutoff(src))
     print(f"  Posterior: {bt['mean']} ± {bt['sigma']} kcal")
     print(f"  68% CI:   [{bt['ci68Low']}, {bt['ci68High']}]")
     print(f"  95% CI:   [{bt['ci95Low']}, {bt['ci95High']}]")
