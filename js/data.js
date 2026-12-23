@@ -342,7 +342,8 @@ const data = {
     {date:"2026-12-19",protein:150,carbs:207,fat:88,calories:2150,weight:146.8,lifting:null,drinks:null,notes:"protein shake, wendy's, airport sandwich, moms noodles"},
     {date:"2026-12-20",protein:135,carbs:135,fat:35,calories:1510,weight:147,lifting:"Y",drinks:null,notes:"moms noodles 2x, protein shake 2x"},
     {date:"2026-12-21",protein:161,carbs:87,fat:90,calories:1880,weight:146.7,lifting:"Y",drinks:null,notes:"shrimp dumplings, 2 protein shakes, steakhouse meal"},
-    {date:"2026-12-22",protein:197,carbs:114,fat:43,calories:1730,weight:145,lifting:"Y",drinks:null,notes:"protein shake 2x, scallops and rice, rotisserie chicken, pho, moms soup"}
+    {date:"2026-12-22",protein:197,carbs:114,fat:43,calories:1730,weight:145,lifting:"Y",drinks:null,notes:"protein shake 2x, scallops and rice, rotisserie chicken, pho, moms soup"},
+    {date:"2026-12-23",protein:26,carbs:11,fat:1,calories:160,weight:145.2,lifting:null,drinks:null,notes:"protein shake"}
   ]
 };
 
@@ -689,7 +690,8 @@ const sleepData = [
   {date:"2026-12-19",perf:39,hours:4.2,bedtime:"12:23 AM",bedtime_hour:0.38,deep:0.78,rem:0.53,light:2.89,efficiency:82,resp:16.5},
   {date:"2026-12-20",perf:36,hours:3.88,bedtime:"2:26 AM",bedtime_hour:2.43,deep:0.99,rem:0.66,light:2.23,efficiency:84,resp:16.4},
   {date:"2026-12-21",perf:55,hours:5.75,bedtime:"11:54 PM",bedtime_hour:23.9,deep:1.26,rem:1.07,light:3.42,efficiency:75,resp:16.7},
-  {date:"2026-12-22",perf:55,hours:5,bedtime:"2:37 AM",bedtime_hour:2.62,deep:1.34,rem:0.89,light:2.77,efficiency:85,resp:15.9}
+  {date:"2026-12-22",perf:55,hours:5,bedtime:"2:37 AM",bedtime_hour:2.62,deep:1.34,rem:0.89,light:2.77,efficiency:85,resp:15.9},
+  {date:"2026-12-23",perf:69,hours:5.49,bedtime:"2:40 AM",bedtime_hour:2.67,deep:1.13,rem:0.88,light:3.48,efficiency:94,resp:15.4}
 ];
 
 const stepsData = [
@@ -1382,7 +1384,8 @@ const recoveryData = [
   {date:"2026-12-19",recovery:48,hrv:80.9,rhr:56,spo2:95},
   {date:"2026-12-20",recovery:30,hrv:56.1,rhr:55,spo2:95.3},
   {date:"2026-12-21",recovery:52,hrv:53.3,rhr:61,spo2:96.2},
-  {date:"2026-12-22",recovery:53,hrv:58.5,rhr:55,spo2:95}
+  {date:"2026-12-22",recovery:53,hrv:58.5,rhr:55,spo2:95},
+  {date:"2026-12-23",recovery:69,hrv:65.8,rhr:53,spo2:97.6}
 ];
 
 const vacationDates = ["2026-04-30", "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05", "2026-05-06", "2026-05-07", "2026-05-08", "2026-05-09", "2026-05-10", "2026-05-11", "2026-05-12", "2026-05-13", "2026-05-14", "2026-05-15", "2026-05-16", "2026-07-03", "2026-07-04", "2026-07-05", "2026-07-06", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"];
