@@ -1,7 +1,6 @@
 // Only this view changes with the picker. A preview never changes the
 // calendar shading, synced history, nutrition targets or cut deadline.
 let overviewChoice = 'auto';
-let buildState = readBuildState();
 const buildEl = id => document.getElementById(id);
 const buildDate = date => `${formatShortDate(date)}, ${date.slice(0, 4)}`;
 const buildBalance = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${energyLabel(Math.abs(value))}`;
@@ -57,9 +56,8 @@ function renderBuildOverview(filteredDays) {
     buildEl('buildOverview').replaceChildren();
     return;
   }
-  const { profile, point, composition, preview, baseline, latest, water, glycogenWater, guard, weeks, recent, hits, range, balance, review, outlook } = data;
+  const { profile, point, composition, preview, baseline, latest, water, glycogenWater, guard, weeks, recent, adherence, plan, range, balance, review, outlook } = data;
   const { target, action, reason, confidence, delta, pace14, pace28, waist, lift } = review;
-  const plan = buildState.plan;
   const paceLabel = `${weightValue(plan.low, 2)}–${weightLabel(plan.high, 2)}/week`;
   const recentDays = weeks.at(-1).days;
   const protein = recentDays.filter(hitProteinFloor).length;
@@ -82,8 +80,8 @@ function renderBuildOverview(filteredDays) {
     <article class="build-card">
       <div class="build-head"><span class="eyebrow">Daily target · food + drinks</span><span class="build-tag">${buildBalance(plan.offset)}</span></div>
       <h3>${energyLabel(target)}</h3>
-      <p>${energyValue(target - 100).toLocaleString()}–${energyLabel(target + 100)} per day including alcohol</p>
-      <div class="build-pair">${buildStat('In range', recent.length ? `${hits}/${recent.length} days` : '—', 'Last 7 calendar days')}
+      <p>${energyValue(target - BUILD_TOLERANCE).toLocaleString()}–${energyLabel(target + BUILD_TOLERANCE)} per day including alcohol</p>
+      <div class="build-pair">${buildStat('In range', adherence.total ? `${adherence.count}/${adherence.total} days` : '—', preview ? 'Preview at planned intake' : 'Dated targets · last 7 days')}
         ${buildStat('Actual intake', recent.length ? energyLabel(avgEffectiveCalories(recent)) : '—', '7-day average')}</div>
     </article>
     <article class="build-card">
@@ -147,10 +145,13 @@ function renderBuildOverview(filteredDays) {
       </div>
       ${outlook.length ? `<details><summary>90-day composition scenarios</summary>${buildCasesTable(outlook.at(-1).cases)}
         <p>${buildCasesNote(outlook.at(-1).water)}</p></details>` : ''}
+      <div class="build-actions forecast-save" id="trackBuild"></div>
     </section>`;
+  if (outlook.length) addForecastButton(buildEl('trackBuild'), 'build', planningHistory(getRangeDays()), target);
 }
 
 function bindBuildControls() {
+  rememberBuildMaintenance();
   const status = buildEl('buildStatus');
   const planForm = buildEl('buildPlanForm');
   const tools = buildEl('buildTools');
@@ -179,8 +180,10 @@ function bindBuildControls() {
     event.preventDefault();
     const plan = Object.fromEntries([...new FormData(planForm)].map(([k, v]) => [k, Number(v)]));
     if (!validBuildPlan(plan)) return feedback('Check the weekly range. The minimum cannot exceed the maximum.');
-    if (!save(BUILD_STORAGE, { ...buildState, plan })) return;
-    buildState.plan = plan;
+    const next = withBuildPlan(buildState, plan);
+    if (!save(BUILD_STORAGE, next)) return;
+    buildState = next;
+    feedback(`Plan saved from ${buildDate(next.plans.at(-1).date)}. Earlier scores are unchanged.`);
     choose('build');
   });
 

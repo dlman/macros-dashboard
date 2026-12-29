@@ -1,7 +1,6 @@
 // Inputs to the build view are illustrative planning settings, never changes
 // to the cut goals. Each review uses four calendar weeks ending at the selected
 // cutoff, independent of the event filter or the width of the graph.
-const BUILD_START = '2027-01-01';
 const BUILD_PLANS = {
   maingain: { offset: 25, low: 0, high: 0.10 },
   lean_bulk: { offset: 100, low: 0.10, high: 0.30 }
@@ -17,12 +16,75 @@ function validBuildPlan(plan) {
 function readBuildState() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(BUILD_STORAGE)); } catch {}
+  const plan = validBuildPlan(saved?.plan) ? saved.plan : { ...BUILD_PLANS.maingain };
+  const plans = Array.isArray(saved?.plans) ? saved.plans.filter(p => validBuildPlan(p) &&
+    typeof p.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.date >= BUILD_START)
+    .sort((a,b) => a.date.localeCompare(b.date)) : [];
   return {
-    plan: validBuildPlan(saved?.plan) ? saved.plan : { ...BUILD_PLANS.maingain },
+    plan, plans: plans.length ? plans : [{ ...plan, date: BUILD_START }],
     checks: Array.isArray(saved?.checks) ? saved.checks.filter(item =>
       typeof item?.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(item.date) &&
       [item.waist, item.lift].every(n => n === null || Number.isFinite(n) && n > 0)) : []
   };
+}
+
+let buildState = readBuildState();
+
+function buildPlanOn(date, state = buildState) {
+  return state.plans?.findLast(p => p.date <= date) || state.plan;
+}
+
+function withBuildPlan(state, plan, today = localDateISO()) {
+  const date = today < BUILD_START ? BUILD_START : today;
+  const plans = state.plans.filter(p => p.date < date);
+  return { ...state, plan, plans: [...plans, { ...plan, date }] };
+}
+
+// The live estimate pools recent and historical data. The rolling timeline
+// alone cannot recover it later. Keep the estimate seen each Build day,
+// and use only earlier logs to reconstruct dates the browser never saw.
+const BUILD_MAINTENANCE_STORAGE = 'macros_dashboard_build_maintenance_v1';
+const maintenanceByDay = new Map();
+function rememberBuildMaintenance(today = localDateISO()) {
+  if (today < BUILD_START) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(BUILD_MAINTENANCE_STORAGE) || '{}');
+    for (const [date, value] of Object.entries(saved)) {
+      if (date < today && Number.isFinite(value) && value > 0) maintenanceByDay.set(date, value);
+    }
+    const value = buildMaintenanceOn(today);
+    if (value != null && saved[today] !== value) {
+      localStorage.setItem(BUILD_MAINTENANCE_STORAGE, JSON.stringify({ ...saved, [today]: value }));
+    }
+  } catch { /* Private browsing can still score dates from the synced timeline. */ }
+}
+
+function buildMaintenanceOn(date) {
+  const today = localDateISO();
+  const key = date > today ? today : date;
+  if (maintenanceByDay.has(key)) return maintenanceByDay.get(key);
+  const history = getAnalyticsDays().filter(d => d.date < key);
+  const estimate = history.length ? workingTDEEProfile(history) : null;
+  const usable = estimate && (estimate.source !== 'endpoint' || estimate.sampleSize >= 2);
+  const value = usable && estimate.maintenance > 0 ? Math.round(estimate.maintenance) : null;
+  maintenanceByDay.set(key, value);
+  return value;
+}
+
+function buildTargetOn(date) {
+  const maintenance = buildMaintenanceOn(date);
+  return maintenance == null ? null : maintenance + buildPlanOn(date).offset;
+}
+
+function buildWeightPace(date, index = macroByDate) {
+  if (date < addDaysToDate(BUILD_START, 13) || !(index[date]?.weight > 0)) return null;
+  const week = offset => buildMean(Array.from({ length: 7 }, (_, i) => {
+    const key = addDaysToDate(date, -offset - i);
+    const weight = index[key]?.weight;
+    return weight > 0 ? weight - creatineScaleAdjustmentForDate(key) : null;
+  }), 4);
+  const previous = week(7), latest = week(0);
+  return previous == null || latest == null ? null : +(latest - previous).toFixed(4);
 }
 
 function buildMean(values, minimum = 1) {
@@ -84,7 +146,7 @@ function buildCalorieReview(weeks, plan, maintenance, { waist, lift, stale, prev
   const above = rates.every(rate => rate > plan.high);
   if (!below && !above) return hold(rates.every(x => x >= plan.low && x <= plan.high)
     ? 'Both halves of the month are within your target pace.' : 'The two 14-day trends and the monthly trend do not agree on a change.', confidence);
-  if (Math.abs(average - target) > 100 || Math.abs(weeks.at(-1).intake - target) > 100)
+  if (Math.abs(average - target) > BUILD_TOLERANCE || Math.abs(weeks.at(-1).intake - target) > BUILD_TOLERANCE)
     return hold('Intake is outside your planned range. Compare the plan with your actual food and drinks before moving the target.');
   if (Math.abs(steps) >= 2500 || sleep <= -1 || recovery <= -15)
     return hold('Activity, sleep or recovery shifted materially. Recheck after a more comparable week.');
@@ -112,18 +174,22 @@ function compositionCases(current, projected, dayCount, waterDelta) {
   });
 }
 
+function weightForecastAt(point, intake, profile, horizon) {
+  const date = addDaysToDate(point.date, horizon);
+  const water = creatineScaleDeltaFromAnchor(point.date, date);
+  const weightAt = maintenance => point.weight + water + (intake - maintenance) * horizon / 3500;
+  return { horizon, date, water, weight: weightAt(profile.maintenance),
+    low: weightAt(profile.rangeHigh ?? profile.maintenance + 150),
+    high: weightAt(profile.rangeLow ?? profile.maintenance - 150) };
+}
+
 function buildWeightOutlook(point, intake, profile, days) {
   if (!point || !Number.isFinite(intake) || !Number.isFinite(profile.maintenance)) return [];
   const current = scenarioProjectedBodyComp(point.weight, days, point.date).cutState;
   return [30, 60, 90].map(horizon => {
-    const date = addDaysToDate(point.date, horizon);
-    const water = creatineScaleDeltaFromAnchor(point.date, date);
-    const weightAt = maintenance => point.weight + water + (intake - maintenance) * horizon / 3500;
-    const weight = weightAt(profile.maintenance);
-    const projected = scenarioProjectedBodyComp(weight, days, date).cutState;
-    return { horizon, date, weight, low: weightAt(profile.rangeHigh ?? profile.maintenance + 150),
-      high: weightAt(profile.rangeLow ?? profile.maintenance - 150), water,
-      cases: compositionCases(current, projected, horizon, water) };
+    const forecast = weightForecastAt(point, intake, profile, horizon);
+    const projected = scenarioProjectedBodyComp(forecast.weight, days, forecast.date).cutState;
+    return { ...forecast, cases: compositionCases(current, projected, horizon, forecast.water) };
   });
 }
 
@@ -147,14 +213,16 @@ function buildOverviewData(selected, state) {
   const glycogenWater = baseline && [waterAt(point.date), waterAt(baseline.date)].every(Number.isFinite)
     ? (waterAt(point.date) - waterAt(baseline.date)) / 453.592 : null;
   const guard = !!baseline && latest.bodyFatPct - baseline.bodyFatPct >= 1;
-  const review = buildCalorieReview(weeks, state.plan, profile.maintenance, {
+  const plan = end === getAnalyticsDays().at(-1)?.date || preview ? state.plan : buildPlanOn(end, state);
+  const review = buildCalorieReview(weeks, plan, profile.maintenance, {
     preview, guard, stale: daysBetweenDates(end, analyticsCutoffDate()) > 2 || end !== getAnalyticsDays().at(-1)?.date,
     waist: buildCheckDelta(state.checks, end, 'waist'), lift: buildCheckDelta(state.checks, end, 'lift')
   });
   const recent = weeks.at(-1).logged;
-  const hits = recent.filter(day => Math.abs(effectiveCalories(day) - review.target) <= 100).length;
+  const adherence = preview ? { count: recent.filter(day => Math.abs(effectiveCalories(day) - review.target) <= BUILD_TOLERANCE).length,
+    total: recent.length } : calorieAdherence(recent);
   const range = selected.filter(day => day.date >= start && day.calories > 0);
   return { end, preview, profile, point, composition, baseline, latest, guard, water, glycogenWater, review, weeks,
-    hits, recent, range, balance: range.length ? energyBalanceSummary(range) : null,
+    adherence, plan, recent, range, balance: range.length ? energyBalanceSummary(range) : null,
     outlook: buildWeightOutlook(point, review.target, profile, history) };
 }

@@ -39,6 +39,7 @@ JS_FILES = [
     ROOT / "js" / "charts.js",
     ROOT / "js" / "growth.js",
     ROOT / "js" / "growth-ui.js",
+    ROOT / "js" / "accuracy.js",
     ROOT / "js" / "interactions.js",
 ]
 
@@ -106,6 +107,7 @@ def main() -> None:
     run_check(["node", "--test", str(ROOT / "scripts" / "test_weekly_planning.cjs")], "Weekly planning and progress-change tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_body_composition.cjs")], "Body composition consistency tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_growth.cjs")], "Build view, calibration and weekly adjustments")
+    run_check(["node", "--test", str(ROOT / "scripts" / "test_phase_accuracy.cjs")], "Phase scoring and saved forecast accuracy")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_scenario_energy.cjs")], "Scenario energy accounting tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_weekly_review.cjs")], "Weekly review, energy balance and export tests")
     run_check(["node", "--test", str(ROOT / "scripts" / "test_sleep_alignment.cjs")], "Sleep wake-date alignment tests")

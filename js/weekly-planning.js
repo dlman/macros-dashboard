@@ -13,7 +13,8 @@
     return shift(today, -((weekday + 6) % 7));
   }
 
-  function planWeek({ today, days, drafts = {}, foodGoal = 2100, maintenance, baselineSteps, kcalPerStep = 0.04 }) {
+  function planWeek({ today, days, drafts = {}, foodGoal = 2100, maintenance, baselineSteps, kcalPerStep = 0.04,
+    targetForDate = () => null }) {
     const start = weekStart(today);
     const byDate = new Map(days.map(day => [day.date, day]));
     const modelReady = finite(maintenance?.mean) && finite(baselineSteps);
@@ -26,13 +27,17 @@
       const foodSoFar = isToday && hasFood(day) ? day.calories : 0;
       const drinksSoFar = isToday && finite(day?.drinkCalories) ? day.drinkCalories : 0;
       const stepSoFar = isToday && finite(day?.steps) ? day.steps : 0;
-      const defaultFood = past ? null : Math.max(foodGoal, foodSoFar);
-      const food = logged ? day.calories : (draft.food === undefined ? defaultFood : draft.food);
       const drinkCount = draft.drinkCount === undefined ? 0 : draft.drinkCount;
       const drinkRate = finite(draft.drinkRate) ? draft.drinkRate : 110;
       const alcoholKnown = logged || !past || finite(draft.drinkCount);
       const alcohol = logged ? (day.drinkCalories || 0)
         : alcoholKnown && finite(drinkCount) ? drinksSoFar + drinkCount * drinkRate : null;
+      // Build budgets include drinks. Only adjust the suggested food amount,
+      // never a logged, manually entered or already consumed amount.
+      const build = targetForDate(date);
+      const budget = build ? (finite(build.target) ? build.target - (alcohol ?? 0) : null) : foodGoal;
+      const autoFood = !past && draft.food === undefined;
+      const food = logged ? day.calories : autoFood ? (finite(budget) ? Math.max(budget, foodSoFar) : null) : draft.food ?? null;
       const recordedSteps = past && finite(day?.steps) ? day.steps : null;
       const recordedActivitySteps = past && finite(day?.activitySteps) ? day.activitySteps : recordedSteps;
       const stepInput = recordedSteps ?? draft.steps ?? null;
@@ -43,10 +48,14 @@
       if (!finite(food) || food < 0 || food > 10000) errors.push(past ? 'Add missing food estimate' : 'Enter full-day food calories');
       if (isToday && food < foodSoFar) errors.push('Food plan is below already logged food');
       if (!finite(alcohol) || alcohol < 0 || alcohol > 10000) errors.push('Add drink count (0 if none)');
-      if (!finite(steps) || steps < stepSoFar || steps < 0 || steps > 100000) errors.push('Enter valid full-day steps');
-      const burn = modelReady && finite(activitySteps) ? maintenance.mean + (activitySteps - baselineSteps) * kcalPerStep : null;
       const intake = !errors.length ? food + alcohol : null;
+      if (!finite(steps) || steps < stepSoFar || steps < 0 || steps > 100000) errors.push('Enter valid full-day steps');
+      const burn = !errors.length && modelReady && finite(activitySteps) ? maintenance.mean + (activitySteps - baselineSteps) * kcalPerStep : null;
+      const deviation = !build || !finite(build.target) || intake == null ? null : intake - build.target;
+      const onTarget = build ? (deviation == null ? null : Math.abs(deviation) <= build.tolerance)
+        : (intake == null ? null : food <= foodGoal);
       return {
+        build, autoFood, onTarget, deviation,
         date, past, logged, isToday, excluded: !!day?.excluded, food, alcohol, drinkCount, drinkRate,
         foodSoFar, drinksSoFar, steps, activitySteps, stepInput, recordedSteps, stepsAssumed, errors, intake, burn,
         deficit: intake !== null && burn !== null ? burn - intake : null

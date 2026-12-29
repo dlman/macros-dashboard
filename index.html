@@ -14,7 +14,7 @@
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
-<link rel="stylesheet" href="./styles.css?v=df4ec1bf2a31">
+<link rel="stylesheet" href="./styles.css?v=2f2d62cf1585">
 </head>
 <body>
 
@@ -285,6 +285,21 @@
     </div>
   </details>
 
+  <section class="build-card" id="forecastAccuracy" aria-labelledby="accuracyHeading">
+    <div class="build-head">
+      <h3 id="accuracyHeading">Forecast accuracy</h3>
+      <div class="build-actions">
+        <select id="forecastSource" aria-label="Forecast source">
+          <option value="recent">Recent intake</option>
+          <option value="build">Build plan</option>
+          <option value="scenario">Saved scenarios</option>
+        </select>
+        <select id="forecastHorizon" aria-label="Weight forecast horizon"></select>
+      </div>
+    </div>
+    <div id="forecastResults"></div>
+  </section>
+
   <!-- MONTHLY AVERAGES (with trend arrows) -->
   <details class="mobile-detail-shell" id="progressMonthlyShell" open>
     <summary>Monthly Averages &amp; Streaks</summary>
@@ -444,6 +459,7 @@
     <div class="chart-row full">
       <div class="chart-card">
         <div class="card-header"><h3>Rolling 7-Day Adherence Rate</h3></div>
+        <p id="adherenceBasis" class="chart-note"></p>
         <div class="chart-wrapper medium"><canvas id="adherenceChart"></canvas></div>
       </div>
     </div>
@@ -705,10 +721,10 @@
       </details>
 
       <details class="explore-module" id="exploreSuccessfulWeeksModule" open>
-        <summary>Easiest Successful Weeks</summary>
+        <summary>Easiest Successful Weeks · Cut history</summary>
         <div class="explore-module-inner">
           <div class="personal-tool-header" id="successfulWeeksSection">
-            <div><h3>Easiest Successful Weeks</h3><p id="successfulWeeksStatus"></p></div>
+            <div><h3>Easiest Successful Weeks · Cut history</h3><p id="successfulWeeksStatus"></p></div>
             <label class="week-input"><span>Look back</span><select id="successfulWeeksLookback"><option value="12">Last 12 weeks</option><option value="0">Year to date</option></select></label>
           </div>
           <div id="successfulWeeksContent"></div>
@@ -827,7 +843,7 @@
   <div class="settings-group">
     <h4>Daily Goals</h4>
     <div class="settings-row"><label for="goalDeadline"><span id="goalDeadlineTarget"></span> body fat deadline (clear to hide)</label><input type="date" id="goalDeadline"></div>
-    <div class="settings-row"><label for="goalCalories">Calorie Target</label><input type="number" id="goalCalories" value="2100"></div>
+    <div class="settings-row"><label for="goalCalories">Cut food target</label><input type="number" id="goalCalories" value="2100"></div>
     <div class="settings-row"><label>Protein Floor (g, auto at 90% of body weight)</label><input type="number" id="goalProtein" value="153" readonly></div>
     <div class="settings-row"><label>Carb Ceiling (g)</label><input type="number" id="goalCarbs" value="150"></div>
     <div class="settings-row"><label>Fat Ceiling (g)</label><input type="number" id="goalFat" value="80"></div>
@@ -862,11 +878,12 @@
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
 <script defer src="./js/data.js?v=2d52e6a364dc"></script>
-<script defer src="./js/core.js?v=7a59177e0690"></script>
-<script defer src="./js/weekly-planning.js?v=028787972683"></script>
-<script defer src="./js/weekly-planning-ui.js?v=c934ec3d1ec3"></script>
-<script defer src="./js/charts.js?v=1190cd457a44"></script>
-<script defer src="./js/growth.js?v=d1b41b25f923"></script>
-<script defer src="./js/growth-ui.js?v=37891cbed2a6"></script>
-<script defer src="./js/interactions.js?v=f993d0a928b3"></script>
+<script defer src="./js/core.js?v=e10de0142ba4"></script>
+<script defer src="./js/weekly-planning.js?v=5c59a4908911"></script>
+<script defer src="./js/weekly-planning-ui.js?v=ee86581a8fb7"></script>
+<script defer src="./js/charts.js?v=d12241384524"></script>
+<script defer src="./js/growth.js?v=1340b3508b12"></script>
+<script defer src="./js/growth-ui.js?v=6a03d05e3e34"></script>
+<script defer src="./js/accuracy.js?v=658c0da395b5"></script>
+<script defer src="./js/interactions.js?v=7071da8665a1"></script>
 </body></html>

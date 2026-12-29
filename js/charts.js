@@ -616,6 +616,10 @@ function renderStatCards() {
       const delta = vals[i] - vals[i-1];
       if (Math.abs(delta) < 1) { arrows[i] = '<span class="trend-arrow trend-neutral">→</span>'; continue; }
       const up = delta > 0;
+      if (m.goodDir === 'down' && filtered[ACTIVE_MONTHS[i].key][0].date >= BUILD_START) {
+        arrows[i] = `<span class="trend-arrow trend-neutral">${up ? '▲' : '▼'}</span>`;
+        continue;
+      }
       const good = (m.goodDir === 'up' && up) || (m.goodDir === 'down' && !up);
       const cls = good ? (up ? 'trend-up-good' : 'trend-down-good') : (up ? 'trend-up-bad' : 'trend-down-bad');
       arrows[i] = `<span class="trend-arrow ${cls}">${up ? '▲' : '▼'}</span>`;
@@ -738,9 +742,10 @@ function renderHighlights() {
     badges.innerHTML = '<div class="badge">No data in the selected range.</div>';
     return;
   }
-  // Weight loss
+  const building = filteredDays.at(-1).date >= BUILD_START;
+  const score = calorieAdherence(filteredDays);
   const wDays = filteredDays.filter(d => d.weight);
-  const wLoss = wDays.length > 1 ? (wDays[0].weight - wDays[wDays.length-1].weight).toFixed(1) : null;
+  const change = wDays.length > 1 ? wDays.at(-1).weight - wDays[0].weight : null;
   // Streaks
   let maxLiftStreak = 0, curLiftStreak = 0, maxCleanStreak = 0, curCleanStreak = 0;
   let curTrackStreak = 0, maxTrackStreak = 0;
@@ -756,7 +761,8 @@ function renderHighlights() {
   const loCalDay = filteredDays.reduce((a,b) => (a.calories||0) < (b.calories||0) ? a : b);
 
   badges.innerHTML = `
-    <div class="badge green"><strong>${wLoss == null ? 'No weigh-ins' : `−${weightValue(Number(wLoss))} ${weightUnit()}`}</strong>Weight change (${filteredDays[0].date.slice(5)} → ${filteredDays[filteredDays.length-1].date.slice(5)})</div>
+    <div class="badge ${building ? 'blue' : 'green'}"><strong>${change == null ? 'Need two weigh-ins' : formatSignedWeight(change)}</strong>Weight change (${filteredDays[0].date.slice(5)} → ${filteredDays.at(-1).date.slice(5)})</div>
+    ${building && score.total ? `<div class="badge sky"><strong>${score.count}/${score.total} days</strong>Met daily calorie target for the phase</div>` : ''}
     <div class="badge blue"><strong>${wDays.length ? `${weightLabel(wDays[0].weight)} → ${weightLabel(wDays[wDays.length-1].weight)}` : 'No weigh-ins'}</strong>Body weight range</div>
     <div class="badge sky"><strong>${proGoalDays}/${filteredDays.length} days</strong>Hit 90%-of-body-weight protein floor (${proteinFloorLabel})</div>
     <div class="badge amber"><strong>${hiCalDay.date.slice(5)}</strong>Most calories (${energyLabel(hiCalDay.calories)})</div>
@@ -818,8 +824,12 @@ function renderWeeklyReport() {
     `Latest ${denom} logged day${denom === 1 ? '' : 's'}`;
   document.getElementById('weeklyReportText').textContent = r.text;
   const pills = document.getElementById('weeklyReportPills');
+  const includesBuild = r.lastDays.some(day => day.date >= BUILD_START);
+  const score = r.currentSummary?.calorieScore;
   pills.innerHTML = `
-    <span class="rpill ${r.avgCal <= goals.calories ? 'good' : 'warn'}">${energyLabel(r.avgCal)} avg</span>
+    ${includesBuild
+      ? `<span class="rpill ${score.rate >= 70 ? 'good' : 'warn'}">${score.total ? `${score.count}/${score.total} calorie targets` : 'Target pending'}</span>`
+      : `<span class="rpill ${r.avgCal <= goals.calories ? 'good' : 'warn'}">${energyLabel(r.avgCal)} avg</span>`}
     <span class="rpill ${r.hiProDays >= 5 ? 'good' : r.hiProDays >= 3 ? 'warn' : 'bad'}">${r.hiProDays}/${denom} protein floor</span>
     <span class="rpill ${r.liftCount >= 3 ? 'good' : r.liftCount >= 2 ? 'warn' : 'bad'}">${r.liftCount}x lifted</span>
     <span class="rpill ${r.drinkCount === 0 ? 'good' : r.drinkCount <= 1 ? 'warn' : 'bad'}">${r.drinkCount} drink nights</span>
@@ -858,9 +868,10 @@ function renderWeeklyReport() {
       ].filter(Boolean).join(' · ')
     },
     {
-      label: 'Average Food Intake',
-      value: energyLabel(current.avgCalories),
-      sub: energyBalance
+      label: includesBuild ? 'Intake including drinks' : 'Average Food Intake',
+      value: energyLabel(includesBuild ? current.avgAdjustedCalories : current.avgCalories),
+      sub: includesBuild ? `${score.count}/${score.total} days at their phase target`
+        : energyBalance
         ? `${vsPrior(calorieDelta)} · ~${energyLabel(Math.abs(energyBalance.totalDeficit))} ${energyBalance.totalDeficit >= 0 ? 'below' : 'above'} maintenance including drinks`
         : vsPrior(calorieDelta)
     },
@@ -1109,11 +1120,11 @@ function renderForecastStrip(filteredDays, filteredSleep) {
     };
   })();
   const weighInDelta = latestWeighInDelta(filteredDays);
-  const calorieCurrent = currentStreak(filteredDays, d => d.calories <= goals.calories);
+  const calorieCurrent = currentStreak(filteredDays, d => dayCalorieScore(d)?.hit);
   const proteinCurrent = currentStreak(filteredDays, hitProteinFloor);
   const cleanCurrent = currentStreak(filteredDays, d => !d.drinks);
   const sleepCurrent = currentStreak(filteredSleep, d => d.perf >= goals.sleepPerf);
-  const latestCalDelta = latestDay ? latestDay.calories - goals.calories : null;
+  const latestScore = dayCalorieScore(latestDay);
   const flags = [];
   if (latestDay?.lifting === 'Y') flags.push('Lift');
   if (latestDay?.drinks) flags.push('Drink');
@@ -1387,7 +1398,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
       <div class="forecast-card mobile-primary">
         <div class="eyebrow">Latest Snapshot</div>
         <div class="value">${latestDay ? formatShortDate(latestDay.date) : '—'}</div>
-        <div class="sub">${latestDay ? `${energyLabel(latestDay.calories)} (${latestCalDelta > 0 ? '+' : ''}${energyLabel(latestCalDelta || 0)} vs goal) · ${Math.round(latestDay.protein)}g protein` : 'No entries in the active view.'}</div>
+        <div class="sub">${latestDay ? `${energyLabel(latestScore?.intake ?? latestDay.calories)}${latestScore?.build ? ' incl. drinks' : ''}${latestScore ? ` (${buildBalance(latestScore.delta)} vs goal)` : ''} · ${Math.round(latestDay.protein)}g protein` : 'No entries in the active view.'}</div>
         <div class="sub">${latestSleep ? `${Math.round(latestSleep.perf)}% sleep · ${latestSleep.hours.toFixed(1)}h` : 'No sleep entry for the latest logged day.'}</div>
         <div class="trust-row trust-inline"><span class="trust-pill logged">Latest logged entries</span></div>
         <div class="mini-metric-grid">
@@ -1654,7 +1665,7 @@ function renderExecutiveSummary() {
   `).join('');
 
   document.getElementById('behaviorScorecard').innerHTML = [
-    { label: 'Calories', value: `${Math.round(behaviorCurrent.calorieHitRate)}%`, sub: `${scorecardDays.filter(d => d.calories <= goals.calories).length}/${scorecardDays.length} eligible days under food goal · adjusted net ${behaviorAdjustedNet}. ${behaviorCurrent.avgAdjustedCalories != null ? `${energyLabel(Math.round(behaviorCurrent.avgAdjustedCalories))}/day incl. est. drinks.` : ''} ${behaviorScope}` },
+    { label: 'Calories', value: behaviorCurrent.calorieHitRate == null ? '—' : `${behaviorCurrent.calorieHitRate}%`, sub: `${behaviorCurrent.calorieScore.count}/${behaviorCurrent.calorieScore.total} eligible days at their phase target · adjusted net ${behaviorAdjustedNet}. ${behaviorCurrent.avgAdjustedCalories != null ? `${energyLabel(Math.round(behaviorCurrent.avgAdjustedCalories))}/day incl. est. drinks.` : ''} ${behaviorScope}` },
     { label: 'Protein', value: `${Math.round(behaviorCurrent.proteinHitRate)}%`, sub: `${scorecardDays.filter(hitProteinFloor).length}/${scorecardDays.length} eligible days at protein floor (${proteinGoalRangeLabel(scorecardDays)}) · ${currentStreak(scorecardDays, hitProteinFloor)} current / ${bestStreak(scorecardDays, hitProteinFloor)} best. ${behaviorScope}` },
     { label: 'Sleep Perf', value: `${Math.round(behaviorCurrent.sleepHitRate)}%`, sub: `${scorecardSleep.filter(d => d.perf >= goals.sleepPerf).length}/${scorecardSleep.length || 0} eligible nights at sleep target · ${currentStreak(scorecardSleep, d => d.perf >= goals.sleepPerf)} current / ${bestStreak(scorecardSleep, d => d.perf >= goals.sleepPerf)} best. ${behaviorScope}` },
     { label: 'Bedtime', value: `${Math.round(behaviorCurrent.bedtimeHitRate)}%`, sub: `Goal: ${goals.bedtime}. ${behaviorScope}` },
@@ -3298,7 +3309,7 @@ function renderFoodAssociations(rangeDays) {
     {
       cls: 'good',
       title: `Foods linked to on-target days`,
-      sub: `${foodPatterns.onTrackCount} days under calories, at protein floor, and alcohol-free`,
+      sub: `${foodPatterns.onTrackCount} days meeting calorie and protein targets · Cut also requires no alcohol`,
       items: foodPatterns.onTrackFoods,
       empty: 'No food is meaningfully overrepresented on on-target days in this range.'
     },
@@ -3425,7 +3436,8 @@ function runScenarioPlanner() {
     const cases = compositionCases(currentComp, projectedComp, weeks * 7, r.creatineScaleDelta);
     compositionPanel.innerHTML = `<div class="build-card"><div class="build-head"><h3>Composition at ${weightLabel(r.projectedWeightExact)}</h3>
       <span class="build-tag">Week ${weeks}</span></div>${buildCasesTable(cases)}
-      <p>${buildCasesNote(r.creatineScaleDelta)}</p></div>`;
+      <p>${buildCasesNote(r.creatineScaleDelta)}</p><div class="build-actions forecast-save"></div></div>`;
+    addForecastButton(compositionPanel.querySelector('.forecast-save'), 'scenario', rangeDays, r.totalDailyIntake, weeks * 7);
   }
 
   let html = '';
@@ -3636,6 +3648,27 @@ function renderDrinkLegend(legend) {
   });
 }
 
+const BUILD_SHADES = ['#357ad1', '#6bb7ea', '#1fa77c', '#edaa44', '#df6446'];
+
+function buildHeatmapReading(day, metric) {
+  if (!day || day.date < BUILD_START || !['calories', 'weight'].includes(metric)) return null;
+  const plan = buildPlanOn(day.date);
+  const calories = metric === 'calories';
+  const score = calories ? dayCalorieScore(day) : null;
+  const value = calories ? score?.delta : buildWeightPace(day.date);
+  if (value == null) return { value: null, text: calories ? 'Intake or target unavailable'
+    : 'Weekly pace needs a weigh-in today and four readings in each of two full build weeks' };
+  const low = calories ? -BUILD_TOLERANCE : plan.low;
+  const high = calories ? BUILD_TOLERANCE : plan.high;
+  const step = calories ? 150 : 0.2;
+  const index = value < low - step ? 0 : value < low ? 1 : value <= high ? 2 : value <= high + step ? 3 : 4;
+  const status = index === 2 ? 'In range' : index < 2 ? 'Below range' : 'Above range';
+  const detail = calories
+    ? `${energyLabel(score.intake)} incl. drinks · target ${energyLabel(score.target)} ± ${energyLabel(BUILD_TOLERANCE)}`
+    : `${formatSignedWeight(value, 2)}/week · target ${weightValue(low, 2)}–${weightLabel(high, 2)}/week`;
+  return { value, color: BUILD_SHADES[index], text: `Build · ${status} · ${detail}` };
+}
+
 function renderHeatmap() {
   const grid = document.getElementById('heatmapGrid');
   const legend = document.getElementById('heatmapLegend');
@@ -3643,7 +3676,9 @@ function renderHeatmap() {
   legend.innerHTML = '';
 
   const months = ACTIVE_MONTHS.map(m => ({ label: m.label, key: m.key, year: m.year, num: m.num, days: data[m.key] }));
-  const heatmapMaintenance = heatmapMetric === 'calories' ? historicalTDEEProfile(getRangeDays()).maintenance : null;
+  const cutDays = getRangeDays().filter(day => day.date < BUILD_START);
+  const heatmapMaintenance = heatmapMetric === 'calories' ? historicalTDEEProfile(
+    cutDays.length ? cutDays : allDays.filter(day => day.date < BUILD_START)).maintenance : null;
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || allDates[0] || YESTERDAY_ISO;
   const rangeEnd = allDates[end] || YESTERDAY_ISO;
@@ -3702,8 +3737,10 @@ function renderHeatmap() {
       const inferredVacation = !d && isVacationDate(date);
       const inRange = isCalendarDateInRange(date);
       const drinks = d && heatmapMetric === 'alcohol' ? parseDrinks(d.drinks) : null;
+      const reading = buildHeatmapReading(d, heatmapMetric);
       let val = null;
-      if (drinks) val = drinks.count;
+      if (reading) val = reading.value;
+      else if (drinks) val = drinks.count;
       else if (d && heatmapMetric === 'calories') val = effectiveCalories(d) - heatmapMaintenance;
       else if (d && heatmapMetric === 'protein') val = d.protein;
       else if (heatmapMetric === 'sleepPerf') { if (sleep) val = sleep.perf; }
@@ -3728,20 +3765,21 @@ function renderHeatmap() {
           if (cell.textContent.length > 3) cell.classList.add('compact-count');
         }
       } else {
-        const bg = cellColor(val, date);
+        const bg = reading?.color || cellColor(val, date);
         if (bg) cell.style.background = bg;
       }
       const drinkLabel = drinks && drinkLogLabel(d.drinks, drinks);
-      cell.title = `${date}: ${drinkLabel ?? val ?? (inferredVacation ? 'vacation' : 'no data')}`;
+      cell.title = `${date}: ${reading?.text ?? drinkLabel ?? val ?? (inferredVacation ? 'vacation' : 'no data')}`;
       cell.dataset.date = date;
 
-      if (val != null || drinks) {
+      if (val != null || drinks || reading) {
         if (d) cell.addEventListener('click', () => openPanel(d.date));
         cell.addEventListener('mouseenter', (e) => {
           if (window.matchMedia('(hover: none)').matches) return;
           const tt = document.getElementById('hmTooltip');
           let label = '';
-          if (drinks) label = drinkLabel;
+          if (reading) label = reading.text;
+          else if (drinks) label = drinkLabel;
           else if (heatmapMetric === 'calories' && d) {
             const effective = effectiveCalories(d);
             const delta = effective - heatmapMaintenance;
@@ -3754,9 +3792,9 @@ function renderHeatmap() {
             label = `${d.protein}g protein${gramsPerLb ? ` (${gramsPerLb.toFixed(2)}g/lb, floor ${floor}g)` : ''}`;
           }
           else if (heatmapMetric === 'sleepPerf') label = `${val}% sleep`;
-          else if (heatmapMetric === 'weight') label = `${val > 0 ? '+' : ''}${weightValue(Math.abs(val))} ${weightUnit()}`;
+          else if (heatmapMetric === 'weight') label = formatSignedWeight(val);
           if (inferredVacation && !d) label += `${label ? ' · ' : ''}Vacation day`;
-          tt.textContent = `${date.slice(5)} — ${label}`;
+          tt.textContent = `${date} — ${label}`;
           tt.style.display = 'block';
           tt.style.left = '0px';
           tt.style.left = Math.min(e.clientX + 12, window.innerWidth - tt.offsetWidth - 8) + 'px';
@@ -3781,6 +3819,15 @@ function renderHeatmap() {
   // Legend
   if (heatmapMetric === 'alcohol') {
     renderDrinkLegend(legend);
+    return;
+  }
+  if (['calories','weight'].includes(heatmapMetric) && allDates.at(-1) >= BUILD_START) {
+    const key = color => `<i class="heatmap-legend-cell" style="background:${color}"></i>`;
+    legend.innerHTML = `<div class="phase-keys">
+      ${allDates[0] < BUILD_START ? `<div><strong>Cut</strong> Less favorable ${heatmapStops.map(key).join('')} More favorable</div>` : ''}
+      <div><strong>Build</strong> Below ${BUILD_SHADES.slice(0,2).map(key).join('')} ${key(BUILD_SHADES[2])} In range ${BUILD_SHADES.slice(3).map(key).join('')} Above</div>
+      <span>${heatmapMetric === 'calories' ? `Build includes drinks and uses ±${energyLabel(BUILD_TOLERANCE)} around each day's target.`
+        : 'Build compares two 7-day averages after adjusting for creatine water. Blank days lack enough readings.'}</span></div>`;
     return;
   }
   legend.innerHTML = `<span>Less favorable</span>`;

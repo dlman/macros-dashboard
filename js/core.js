@@ -36,6 +36,8 @@ const TICK = () => ({ color: getComputedStyle(document.documentElement).getPrope
 // Goals (editable via settings)
 const DEFAULT_BODY_FAT_DEADLINE = '2026-12-30';
 const WORKING_BODY_FAT_PCT = 15.8;
+const BUILD_START = '2027-01-01';
+const BUILD_TOLERANCE = 100;
 let goals = { deadline: DEFAULT_BODY_FAT_DEADLINE, calories: 2100, protein: null, carbs: 150, fat: 80, sleep: 7, sleepPerf: 70, bedtime: '12:30 AM' };
 const STORAGE_KEY = 'macros_dashboard_v4_state';
 const DEFAULT_RECOVERY_WEIGHTS = { sleep: 0.45, efficiency: 0.25, resp: 0.10, drink: 0.20 };
@@ -726,7 +728,8 @@ function monthlyProgression(filtered) {
     const wDays = d.filter(dd => dd.weight);
     const wChange = wDays.length >= 2 ? wDays[wDays.length - 1].weight - wDays[0].weight : null;
     const calCon = consistencyScore(d, 'calories');
-    return { label: m.label, avgCal, avgPro, liftRate, proteinHit, drinkNights, wChange, calCon, days: d.length };
+    const buildScore = d[0].date >= BUILD_START ? calorieAdherence(d) : null;
+    return { label: m.label, avgCal, avgPro, liftRate, proteinHit, drinkNights, wChange, calCon, days: d.length, buildScore };
   }).filter(Boolean);
   if (summaries.length < 2) return null;
 
@@ -740,11 +743,14 @@ function monthlyProgression(filtered) {
     if (cur.wChange != null) {
       parts.push({
         label: 'Scale',
-        value: `${cur.wChange < 0 ? '↓' : '↑'} ${weightLabel(Math.abs(cur.wChange), 1)}`,
-        direction: cur.wChange < 0 ? 'good' : 'warn'
+        value: `${cur.wChange < 0 ? '↓' : cur.wChange > 0 ? '↑' : '→'} ${weightLabel(Math.abs(cur.wChange), 1)}`,
+        direction: cur.buildScore ? 'neutral' : cur.wChange < 0 ? 'good' : 'warn'
       });
     }
-    if (Math.abs(calDelta) > 30) {
+    if (cur.buildScore) {
+      const { count, total } = cur.buildScore;
+      if (total) parts.push({ label: 'Intake in range', value: `${count}/${total} days`, direction: 'neutral' });
+    } else if (Math.abs(calDelta) > 30) {
       parts.push({
         label: 'Intake',
         value: `${calDelta < 0 ? '↓' : '↑'} ${energyLabel(Math.abs(calDelta))}/day`,
@@ -938,12 +944,14 @@ function adherenceMomentum(days) {
   for (let i = 0; i < days.length; i += 7) {
     const week = days.slice(i, i + 7);
     if (week.length < 3) continue;
+    const calHitRate = calorieAdherence(week).rate;
+    if (calHitRate == null) continue;
     weeks.push({
       weekNum: weeks.length + 1,
       startDate: week[0].date.slice(5),
       endDate: week[week.length - 1].date.slice(5),
       avgCal: Math.round(avg(week, 'calories')),
-      calHitRate: Math.round(week.filter(d => d.calories <= goals.calories).length / week.length * 100),
+      calHitRate,
       proHitRate: Math.round(week.filter(hitProteinFloor).length / week.length * 100),
       consistency: consistencyScore(week, 'calories'),
       days: week.length
@@ -1005,7 +1013,7 @@ function rollingAdherence(days, window = 7) {
   const dates = [];
   for (let i = window - 1; i < days.length; i++) {
     const slice = days.slice(i - window + 1, i + 1);
-    calHit.push(Math.round(slice.filter(d => d.calories <= goals.calories).length / slice.length * 100));
+    calHit.push(calorieAdherence(slice).rate);
     proHit.push(Math.round(slice.filter(hitProteinFloor).length / slice.length * 100));
     labels.push(days[i].date.slice(5));
     dates.push(days[i].date);
@@ -2349,7 +2357,10 @@ function generateWeeklyReport() {
 
   const hiProDays = lastDays.filter(hitProteinFloor).length;
   const proteinFloorLabel = proteinGoalRangeLabel(lastDays);
-  const text = `${rangeStr} · Food averaged ${energyLabel(avgCal)}/day (${comparison}). You met your protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount} time${liftCount === 1 ? '' : 's'} and drank on ${drinkCount} night${drinkCount === 1 ? '' : 's'}. ${sleepText}`;
+  const score = currentSummary.calorieScore;
+  const targets = lastDays.at(-1).date >= BUILD_START && score.total
+    ? ` You hit ${score.count}/${score.total} daily calorie targets. Build days include drinks.` : '';
+  const text = `${rangeStr} · Food averaged ${energyLabel(avgCal)}/day (${comparison}).${targets} You met your protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount} time${liftCount === 1 ? '' : 's'} and drank on ${drinkCount} night${drinkCount === 1 ? '' : 's'}. ${sleepText}`;
 
   return {
     text,
@@ -2436,13 +2447,14 @@ const TAB_CHROME = {
     summary: 'Outcome-first view: scale trend, body composition, and monthly progress signals.',
     jumps: [
       { label: 'Heatmap', selector: '#progressHeatmapSection' },
+      { label: 'Accuracy', selector: '#forecastAccuracy' },
       { label: 'Weight', selector: '#weightChart' },
       { label: 'Body Comp', selector: '#bodyCompChart' }
     ]
   },
   nutrition: {
     title: 'Nutrition & Behavior',
-    summary: 'Use this tab to see whether intake, training, and food patterns are supporting the cut.',
+    summary: 'See how intake, training and food patterns line up with your goals for each phase.',
     jumps: [
       { label: 'Calories', selector: '#caloriesChart' },
       { label: 'Deficit', selector: '#waterfallChart' },
@@ -2682,8 +2694,28 @@ function latestWeighInDelta(days) {
   return { latest, prior, delta: latest.weight - prior.weight };
 }
 
+// Score on the date of the log. The Overview preview never changes a phase.
+function dayCalorieScore(day) {
+  if (!day || !Number.isFinite(day.calories) || day.calories <= 0) return null;
+  const build = day.date >= BUILD_START;
+  const target = build ? buildTargetOn(day.date) : goals.calories;
+  if (!Number.isFinite(target)) return null;
+  const intake = build ? effectiveCalories(day) : day.calories;
+  const delta = intake - target;
+  const above = delta > (build ? BUILD_TOLERANCE : 0);
+  const below = build && delta < -BUILD_TOLERANCE;
+  return { build, target, intake, delta, above, below, hit: !above && !below };
+}
+
+function calorieAdherence(days) {
+  const scores = days.map(dayCalorieScore).filter(Boolean);
+  const count = scores.filter(s => s.hit).length;
+  return { count, total: scores.length, rate: scores.length ? Math.round(100 * count / scores.length) : null };
+}
+
 function overallOnTrack(day) {
-  return !!day && day.calories <= goals.calories && hitProteinFloor(day) && !day.drinks;
+  const score = dayCalorieScore(day);
+  return !!score?.hit && hitProteinFloor(day) && (score.build || !day.drinks);
 }
 
 function compareDelta(current, previous, betterDirection = 'up', formatter = v => v.toString(), suffix = '') {
@@ -2709,7 +2741,7 @@ function summarizeRange(days, sleep) {
   const avgSleepPerf = avgOrNull(sleep, 'perf');
   const avgSleepHours = avgOrNull(sleep, 'hours');
   const proteinHits = days.filter(hitProteinFloor).length;
-  const calorieHits = days.filter(d => d.calories <= goals.calories).length;
+  const calorieScore = calorieAdherence(days);
   const sleepHits = sleep.filter(d => d.perf >= goals.sleepPerf).length;
   const bedtimeHits = sleep.filter(d => normalizedBedtimeHour(d) <= bedtimeGoalHour()).length;
   const drinkNights = days.filter(d => d.drinks).length;
@@ -2736,7 +2768,7 @@ function summarizeRange(days, sleep) {
     avgSleepPerf,
     avgSleepHours,
     proteinHitRate: pct(proteinHits, days.length),
-    calorieHitRate: pct(calorieHits, days.length),
+    calorieHitRate: calorieScore.rate, calorieScore,
     sleepHitRate: pct(sleepHits, sleep.length),
     bedtimeHitRate: pct(bedtimeHits, sleep.length),
     drinkNights,
@@ -4474,8 +4506,8 @@ function formatFoodAssoc(item) {
 }
 
 function foodPatternSummary(days) {
-  const onTrack = days.filter(d => d.calories <= goals.calories && hitProteinFloor(d) && !d.drinks);
-  const overTarget = days.filter(d => d.calories > goals.calories);
+  const onTrack = days.filter(overallOnTrack);
+  const overTarget = days.filter(d => dayCalorieScore(d)?.above);
   const poorNextSleepDays = days.filter(d => {
     const nextSleep = sleepByDate[nextDayStr(d.date)];
     return nextSleep && nextSleep.perf < goals.sleepPerf;
@@ -4664,6 +4696,13 @@ function getWeekdayPatternText(sleep) {
 
 function recommendationList(current, previous, days, sleep) {
   const recs = [];
+  if (days.at(-1)?.date >= BUILD_START) {
+    const scores = days.filter(d => d.date >= BUILD_START).map(dayCalorieScore).filter(Boolean);
+    const count = key => scores.filter(s => s[key]).length;
+    return [{ title: 'Build calorie targets', text: scores.length
+      ? `${count('hit')} days in range, ${count('below')} below and ${count('above')} above, including drinks. Review weekly weight pace before adjusting the plan.`
+      : 'Waiting for complete intake logs and a maintenance estimate.' }];
+  }
   const lag = getLagMetrics(days, sleep);
   const drinkGap = lag.drinkSleepGap ?? 0;
   const trendReality = weightTrendReality(days);

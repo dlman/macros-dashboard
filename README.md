@@ -10,6 +10,7 @@ Personal nutrition, weight, sleep, and training dashboard built as a static mult
 - `js/core.js`: shared state, helpers, and analytics logic
 - `js/charts.js`: chart setup and chart update logic
 - `js/growth.js` and `js/growth-ui.js` handle the Build overview, check-ins and composition scenarios.
+- `js/accuracy.js` records forecasts and compares them with later scale readings and DXA reports.
 - `js/interactions.js`: UI wiring, exports, settings, and initialization
 
 ## Local Use
@@ -25,6 +26,20 @@ Use **Plan & check-ins** to edit the surplus and gain range, record waist and a 
 The initial plans are editable examples. Maingain starts at +25 kcal/day and 0–0.10 lb/week. Lean bulk starts at +100 kcal/day and 0.10–0.30 lb/week. The daily band is ±100 kcal around current estimated maintenance plus the chosen offset. Food and alcohol both count. Cumulative balance compares logged intake with historical maintenance for the range. Projections hold intake and maintenance constant and use the existing 3,500 kcal/lb approximation. Weight ranges vary maintenance, with ±150 kcal/day as a fallback when a range is unavailable.
 
 The weekly review is advisory. It compares first and last weekly means across 28 days and checks both 14-day halves independently. Each week needs six intake days and four weights. Stale logs, historical views, vacation, diet breaks, conflicting trends and intake outside the target band trigger Hold. Marked shifts in activity or recovery can also pause changes. Missing check-ins reduce confidence. Suggestions move the offset by up to 50 kcal/day within the 0–300 range. They never edit saved targets. The thresholds and confidence labels are planning heuristics.
+
+## Scoring across phases
+
+Through December 2026 the calorie score uses the Cut food cap. The Cut heatmap still shows effective intake against maintenance. From January 1, 2027, the calorie score and heatmap use food plus estimated alcohol within ±100 kcal of the Build target. The weekly planner reduces suggested food when you add drinks and preserves manual food entries. Steps affect estimated burn independently. The Build weight heatmap compares two consecutive seven-day averages against your chosen pace, adjusting for creatine water. It needs a weigh-in on the selected day and at least four in each week.
+
+Plan changes take effect on the day you save them or January 1, 2027, whichever is later. This browser remembers each Build day's maintenance estimate when you open the dashboard. For days without a saved estimate, the dashboard reconstructs it from earlier completed logs. Later corrections to those logs can change reconstructed targets. The overview picker only changes the preview.
+
+## Forecast accuracy
+
+Open **Progress → Forecast accuracy**. The first eligible visit each Monday–Sunday week saves a forecast at the last seven days’ average intake including drinks. It needs at least five intake logs, four weigh-ins in the trailing week of the latest weight and a log and weigh-in within three days. You can also choose **Track Build plan** in Overview or **Track scenario** in Explore. Use a range ending at the latest completed log. Saved forecasts stay in this browser. Clearing site data removes them.
+
+Weight checks use 30, 60 or 90 days from the starting measurement, or the selected scenario duration. The forecasted change is added to the original seven-day home scale mean and compared with a later seven-day mean with at least four weigh-ins. The range reflects uncertainty in maintenance alone. Actual intake differences require 80% log coverage. A change in intake can contribute to forecast error.
+
+Body fat and lean mass projections are saved for each possible scan date. Each report checks the most recent earlier forecast from the selected source that covers the scan date. Same-day forecasts are excluded. A later calibration never rewrites the saved prediction. Positive bias means predictions ran high. The three archived pre-scan Cut estimates are reported separately. Overlapping forecasts share measurements and are not independent.
 
 ## Composition scenarios
 
