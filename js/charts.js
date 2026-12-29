@@ -324,6 +324,77 @@ const rangeHighlightPlugin = {
   }
 };
 
+const HERO_PHASES = {
+  '2026': { label: 'Cut', color: '#4ba3ff' },
+  '2027': { label: 'Maingain / lean bulk', shortLabel: 'Maingain', color: '#ff955e' }
+};
+
+function heroPhaseBands(dates) {
+  return Object.entries(HERO_PHASES).flatMap(([year, phase]) => {
+    const first = dates.findIndex(date => date.startsWith(year + '-'));
+    if (first < 0) return [];
+    const last = dates.findLastIndex(date => date.startsWith(year + '-'));
+    return [{ first, last, year, ...phase }];
+  });
+}
+
+// Draw below the grid, vacation bands, and weight series. Use the live scale
+// so the boundary stays halfway between Dec 31 and Jan 1 during zoom and pan.
+const heroPhasePlugin = {
+  id: 'heroPhases',
+  beforeDraw({ ctx, chartArea, scales, data }, _args, { bands }) {
+    if (!bands?.length || !chartArea || !scales.x) return;
+    const { left, right, top, bottom } = chartArea;
+    const edge = index => (scales.x.getPixelForValue(index - 1) + scales.x.getPixelForValue(index)) / 2;
+    const light = resolvedTheme() === 'light';
+    ctx.save();
+    ctx.font = `700 ${right - left < 400 ? 11 : 13}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const { first, last, year, label, shortLabel, color } of bands) {
+      const start = first === 0 ? left : Math.max(left, edge(first));
+      const end = last === data.labels.length - 1 ? right : Math.min(right, edge(last + 1));
+      const width = end - start;
+      if (width <= 0) continue;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = light ? 0.23 : 0.31;
+      ctx.fillRect(start, top, width, bottom - top);
+
+      // Reserve a separate row above the data so labels never cover annotations.
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.roundRect(start, top - 28, width, 28, [start === left ? 6 : 0, end === right ? 6 : 0, 0, 0]);
+      ctx.fill();
+      const names = [`${year} · ${label}`];
+      if (shortLabel) names.push(`${year} · ${shortLabel}`);
+      names.push(year);
+      const title = names.find(name => ctx.measureText(name).width + 12 <= width);
+      ctx.fillStyle = '#0f172a';
+      if (title) ctx.fillText(title, start + width / 2, top - 14);
+
+      if (start > left) {
+        // Keep the date off narrow headers where it would crowd the phase names.
+        if (start - left >= 150 && width >= 250) {
+          ctx.beginPath();
+          ctx.roundRect(start - 24, top - 24, 48, 20, 10);
+          ctx.fill();
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText('Jan 1', start, top - 14);
+        }
+        ctx.strokeStyle = light ? '#334155' : '#f8fafc';
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.8;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(start, top);
+        ctx.lineTo(start, bottom);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+};
+
 const heroHoverMarkerPlugin = {
   id: 'heroHoverMarker',
   afterDatasetsDraw(chart) {
@@ -356,7 +427,7 @@ const heroHoverMarkerPlugin = {
       if (!yScale || !Number.isFinite(yValue)) return;
       const y = yScale.getPixelForValue(yValue);
       if (!Number.isFinite(y) || y < chartArea.top || y > chartArea.bottom) return;
-      ctx.fillStyle = dataset.borderColor || '#e2e8f0';
+      ctx.fillStyle = chart.getDatasetMeta(datasetIndex).dataset?.options.borderColor || '#e2e8f0';
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -426,23 +497,24 @@ function sparklineOptions(color, min = undefined, max = undefined) {
 
 registerChart('heroWeightChart', canvas => new Chart(canvas, {
   type: 'line',
+  plugins: [heroPhasePlugin],
   data: { labels: [], datasets: [
-    { label: 'Weight', data: [], borderColor: '#34d399', backgroundColor: 'rgba(52,211,153,0.14)', fill: true, spanGaps: true, pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 16 },
-    { label: '7-day avg', data: [], borderColor: 'rgba(251,191,36,0.7)', borderDash: [6, 4], fill: false, spanGaps: true, pointRadius: 0, pointHoverRadius: 3, pointHitRadius: 16 },
+    { label: 'Weight', data: [], borderColor: () => resolvedTheme() === 'light' ? '#047857' : '#34d399', backgroundColor: 'rgba(52,211,153,0.14)', fill: true, spanGaps: true, pointRadius: 0, pointHoverRadius: 4, pointHitRadius: 16 },
+    { label: '7-day avg', data: [], borderColor: () => resolvedTheme() === 'light' ? '#b45309' : '#fbbf24', borderDash: [6, 4], fill: false, spanGaps: true, pointRadius: 0, pointHoverRadius: 3, pointHitRadius: 16 },
     { label: 'Expected lane lower', data: [], borderColor: 'transparent', backgroundColor: 'transparent', fill: false, spanGaps: true, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, order: 10 },
     { label: '30-day expected lane', data: [], borderColor: 'rgba(56,189,248,0.20)', backgroundColor: 'rgba(56,189,248,0.12)', fill: '-1', spanGaps: true, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, borderWidth: 1, order: 9 }
   ] },
   options: {
     ...chartDefaults(),
+    layout: { padding: { top: 32 } },
     interaction: { mode: 'index', intersect: false, axis: 'x' },
     plugins: {
       ...chartDefaults().plugins,
       heroHoverMarker: { enabled: true },
-      legend: { display: false },
       tooltip: { ...chartDefaults().plugins.tooltip, filter: item => item.dataset.label !== 'Expected lane lower', callbacks: {} }
     },
     scales: {
-      x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: 8 } },
+      x: { ...chartDefaults().scales.x, ticks: { ...TICK(), maxTicksLimit: isMobileChartViewport() ? 5 : 8 } },
       y: { ...chartDefaults().scales.y, ticks: { ...TICK(), maxTicksLimit: 5, callback: v => `${v} ${weightUnit()}` } }
     }
   }
@@ -822,7 +894,7 @@ function renderWeeklyReport() {
   `;
 }
 
-function renderHeroStage(current, previous, filteredDays, filteredSleep) {
+function renderHeroWeightChart(filteredDays) {
   const weightDays = filteredDays.filter(d => d.weight);
   const chartDates = chartDateKeysFor(weightDays.map(d => d.date));
   const weightByDate = Object.fromEntries(weightDays.map(d => [d.date, d]));
@@ -863,10 +935,18 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   allCharts.heroWeightChart.data.datasets[1].data = rollingTrend;
   allCharts.heroWeightChart.data.datasets[2].data = expectedBand?.low || [];
   allCharts.heroWeightChart.data.datasets[3].data = expectedBand?.high || [];
+  allCharts.heroWeightChart.options.plugins.heroPhases = { bands: heroPhaseBands(chartDates) };
   allCharts.heroWeightChart.options.plugins.rangeHighlights = vacationHighlightConfig(chartDates);
   allCharts.heroWeightChart.options.scales.y.min = Math.floor(weightBounds.min);
   allCharts.heroWeightChart.options.scales.y.max = Math.ceil(weightBounds.max);
   allCharts.heroWeightChart.options.scales.y.ticks.callback = v => `${v} ${weightUnit()}`;
+  allCharts.heroWeightChart.options.plugins.tooltip.callbacks.title = items => {
+    const date = chartDates[items[0]?.dataIndex];
+    if (!date) return '';
+    const year = date.slice(0, 4);
+    const phase = HERO_PHASES[year];
+    return `${formatShortDate(date)}, ${year}${phase ? ` · ${phase.label}` : ''}`;
+  };
   allCharts.heroWeightChart.options.plugins.tooltip.callbacks.label = ctx => {
     if (ctx.datasetIndex === 0) return `Weight: ${ctx.parsed.y} ${weightUnit()}`;
     if (ctx.datasetIndex === 1) return `7-day avg: ${ctx.parsed.y} ${weightUnit()}`;
@@ -878,7 +958,10 @@ function renderHeroStage(current, previous, filteredDays, filteredSleep) {
   };
   allCharts.heroWeightChart.options.plugins.tooltip.callbacks.footer = items => localPaceByDate[chartDates[items?.[0]?.dataIndex]] || '';
   allCharts.heroWeightChart.update();
+}
 
+function renderHeroStage(current, previous, filteredDays, filteredSleep) {
+  renderHeroWeightChart(filteredDays);
   const trendReality = weightTrendReality(filteredDays);
   const scaleContext = recentScaleContext(getComparisonCurrentBaseDays(), 28);
   const energyBalance = energyBalanceSummary(filteredDays);
@@ -3290,6 +3373,10 @@ function syncScenarioPresetButtons() {
   document.querySelectorAll('.scenario-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.preset === scenarioPreset));
 }
 
+function scenarioWeeks() {
+  return Math.min(24, Math.max(1, parseInt(document.getElementById('whatifWeeks').value) || 4));
+}
+
 function runScenarioPlanner() {
   const rangeDays = getRangeDays();
   const rangeSleep = getSleepForDaysUnfiltered(rangeDays);
@@ -3298,7 +3385,8 @@ function runScenarioPlanner() {
   const recentSleepDays = recentWindow.sleep;
   const foodInput = parseFloat(document.getElementById('whatifCal').value);
   const cal = Number.isFinite(foodInput) && foodInput >= 0 ? foodInput : goals.calories;
-  const weeksInput = Math.max(1, parseInt(document.getElementById('whatifWeeks').value) || 4);
+  const weeksInput = scenarioWeeks();
+  document.getElementById('whatifWeeks').value = weeksInput;
   const sleepHours = parseFloat(document.getElementById('whatifSleep').value) || goals.sleep;
   const drinkNights = Math.max(0, Math.min(7, parseFloat(document.getElementById('whatifDrinks').value) || 0));
   const targetBfPct = parseFloat(document.getElementById('whatifGoalBf').value) || WORKING_BODY_FAT_PCT;
@@ -3316,7 +3404,6 @@ function runScenarioPlanner() {
   const baseline = calculateWhatIf(currentAvgCalories, weeks, currentAvgSleep, currentDrinkNights, rangeDays, rangeSleep);
   const deltaVsBaseline = parseFloat(r.weightChange) - parseFloat(baseline.weightChange);
   const tissueChange = parseFloat(r.tissueWeightChange);
-  const dir = tissueChange >= 0 ? 'lose' : 'gain';
   const currentScenarioDate = latestWeightPointForScenario(rangeDays)?.date || YESTERDAY_ISO;
   const projectedStates = scenarioProjectedBodyComp(r.projectedWeightExact, rangeDays, r.projectedDate);
   const currentStates = scenarioProjectedBodyComp(r.currentWeight, rangeDays, currentScenarioDate);
@@ -3327,11 +3414,19 @@ function runScenarioPlanner() {
   const currentComp = scanState ? currentStates.fedState : currentStates.cutState;
   const stateLabel = bodyCompStateLabel(currentComp.anchorDate, scanState ? 'fed' : 'cut');
   const projectedFatChange = +(currentComp.fat - projectedComp.fat).toFixed(1);
-  const projectedLeanChange = +(projectedComp.lean - currentComp.lean).toFixed(1);
+  const projectedLeanChange = projectedComp.lean - currentComp.lean - r.creatineScaleDelta;
   const envelope = scenarioForecastEnvelope({ calories: cal, weeks, sleep: sleepHours, drinks: drinkNights }, rangeDays, rangeSleep);
   const cutLowEnd = envelope.cutLow[envelope.cutLow.length - 1];
   const cutHighEnd = envelope.cutHigh[envelope.cutHigh.length - 1];
   const reboundEnd = envelope.reboundSeries[envelope.reboundSeries.length - 1];
+  const compositionPanel = document.getElementById('scenarioComposition');
+  compositionPanel.hidden = scenarioPlannerMode !== 'horizon';
+  if (!compositionPanel.hidden) {
+    const cases = compositionCases(currentComp, projectedComp, weeks * 7, r.creatineScaleDelta);
+    compositionPanel.innerHTML = `<div class="build-card"><div class="build-head"><h3>Composition at ${weightLabel(r.projectedWeightExact)}</h3>
+      <span class="build-tag">Week ${weeks}</span></div>${buildCasesTable(cases)}
+      <p>${buildCasesNote(r.creatineScaleDelta)}</p></div>`;
+  }
 
   let html = '';
   if (scenarioPlannerMode === 'goal') {
@@ -3349,13 +3444,12 @@ function runScenarioPlanner() {
       html += `<div>Vs last 7 days: <strong>${deltaVsBaseline >= 0 ? 'more' : 'less'} movement by ${weightLabel(Math.abs(deltaVsBaseline), 1)}</strong> over the first ${weeks}-week chart window.</div>`;
     }
   } else {
-    html += `<div><strong>${energyLabel(cal)}/day</strong> for <strong>${weeks} week${weeks === 1 ? '' : 's'}</strong> · maintenance <strong>${energyLabel(r.tdee)}</strong> · effective ${r.effectiveDeficit >= 0 ? '+' : ''}<strong>${energyLabel(r.effectiveDeficit)}/day</strong>.</div>`;
-    html += `<div>${stateLabel}: <strong>${weightLabel(parseFloat(r.projectedWeight))}</strong> (${dir} <strong>${weightLabel(Math.abs(tissueChange), 1)}</strong> tissue pace${r.creatineScaleDelta ? `, ${r.creatineScaleDelta > 0 ? '+' : '−'}${weightLabel(Math.abs(r.creatineScaleDelta), 1)} creatine water` : ''}) · likely <strong>${weightLabel(cutLowEnd)}–${weightLabel(cutHighEnd)}</strong> from TDEE uncertainty.</div>`;
-    html += `<div>Tissue split: <strong>${projectedFatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(projectedFatChange), 1)}</strong> fat / <strong>${projectedLeanChange >= 0 ? '+' : '−'}${weightLabel(Math.abs(projectedLeanChange), 1)}</strong> lean · body fat <strong>~${projectedComp.bodyFatPct.toFixed(1)}%</strong> (${projectedComp.bodyFatPctLow.toFixed(1)}%–${projectedComp.bodyFatPctHigh.toFixed(1)}%).</div>`;
+    html += `<div><strong>${buildBalance(-r.effectiveDeficit)}/day</strong> vs ${energyLabel(r.tdee)} maintenance · <strong>${weeks} week${weeks === 1 ? '' : 's'}</strong></div>`;
+    html += `<div>Projected weight <strong>${weightLabel(r.projectedWeightExact)}</strong> · ${weightValue(cutLowEnd)}–${weightLabel(cutHighEnd)} with maintenance uncertainty.</div>`;
     if (!scanOnly) html += scanState
       ? `<div>Cut-state equivalent: <strong>${weightLabel(projectedComparable.weight)}</strong>; the ${weightLabel(Math.abs(reboundEnd), 1)} difference is modeled non-fat scale mass, not additional fat loss.</div>`
       : `<div>Fed-state comparable: <strong>${weightLabel(projectedComparable.weight)}</strong> at <strong>~${projectedComparable.bodyFatPct.toFixed(1)}%</strong> on the fuller Jan-like DXA bracket; the dashed path currently layers about <strong>+${weightLabel(reboundEnd, 1)}</strong> of rebound toward that state.</div>`;
-    html += `<div>Vs last 7 days: <strong>${deltaVsBaseline >= 0 ? 'more' : 'less'} movement by ${weightLabel(Math.abs(deltaVsBaseline), 1)}</strong> over the same ${weeks}-week window.</div>`;
+    html += `<div>Projected difference from continuing your last 7 days · <strong>${formatSignedWeight(-deltaVsBaseline)}</strong></div>`;
   }
   const alcoholBasis = r.alcohol.source === 'logged'
     ? `${energyLabel(r.alcohol.caloriesPerNight)}/night from ${r.alcohol.sampleSize} logged non-vacation/non-break drink nights`
@@ -3365,20 +3459,20 @@ function runScenarioPlanner() {
 
   const horizonCards = [
     {
-      value: `${r.effectiveDeficit >= 0 ? '+' : ''}${energyLabel(r.effectiveDeficit)}`,
-      sub: `Daily deficit: ${energyLabel(r.tdee)} maintenance minus ${energyLabel(r.totalDailyIntake)} food + alcohol intake`
+      value: buildBalance(-r.effectiveDeficit),
+      sub: `Daily energy balance including drinks vs ${energyLabel(r.tdee)} maintenance`
     },
     {
-      value: weightLabel(Math.abs(tissueChange), 1),
-      sub: `${dir === 'lose' ? 'Projected tissue-scale loss' : 'Projected tissue-scale gain'} over ${weeks} week${weeks === 1 ? '' : 's'}${r.creatineScaleDelta ? `, before ${r.creatineScaleDelta > 0 ? '+' : '−'}${weightLabel(Math.abs(r.creatineScaleDelta), 1)} creatine water` : ''}`
+      value: formatSignedWeight(-tissueChange),
+      sub: `Tissue change over ${weeks} week${weeks === 1 ? '' : 's'} before modeled water`
     },
     {
-      value: `${projectedFatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(projectedFatChange), 1)}`,
-      sub: `Estimated fat change in ${stateLabel} terms · lean ${projectedLeanChange >= 0 ? '+' : '−'}${weightLabel(Math.abs(projectedLeanChange), 1)}`
+      value: formatSignedWeight(-projectedFatChange),
+      sub: `Estimated fat change · lean ${formatSignedWeight(projectedLeanChange)}`
     },
     {
       value: `${weightLabel(cutLowEnd)}–${weightLabel(cutHighEnd)}`,
-      sub: `Likely ${stateLabel} endpoint band from the active TDEE range`
+      sub: `${stateLabel} endpoint band from the active maintenance range`
     },
     {
       value: weightLabel(parseFloat(r.projectedWeight)),
@@ -3447,7 +3541,7 @@ function runScenarioPlanner() {
   `).join('');
 
   const defaults = getScenarioDefaults(rangeDays, rangeSleep);
-  const compareRows = ['current', 'maintain', 'mild_cut', 'aggressive_cut', 'better_sleep', 'no_drinks'].map(key => {
+  const compareRows = Object.keys(defaults).map(key => {
     if (scenarioPlannerMode === 'goal') {
       const goalSnap = scenarioTimeToBodyFatGoal({ ...defaults[key], targetBfPct }, targetBfPct, rangeDays, rangeSleep);
       return `
@@ -3458,25 +3552,30 @@ function runScenarioPlanner() {
         </div>
       `;
     }
-    const snapshot = scenarioComparisonSnapshot(scenarioPresetLabel(key), defaults[key], rangeDays, rangeSleep);
+    const snapshot = scenarioComparisonSnapshot(scenarioPresetLabel(key), { ...defaults[key], weeks }, rangeDays, rangeSleep);
+    const endpoint = scanState ? snapshot.fedState : snapshot.cutState;
+    const low = endpoint.weight + cutLowEnd - r.projectedWeightExact;
+    const high = endpoint.weight + cutHighEnd - r.projectedWeightExact;
     return `
       <div class="compare-card${scenarioPreset === key ? ' active-scenario-compare' : ''}">
         <div class="eyebrow">${snapshot.label}</div>
-        <div class="delta">${weightLabel(snapshot.cutState.weight)} ${stateLabel}</div>
-        <div class="tiny">${snapshot.scaleChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.scaleChange), 1)} scale · ${snapshot.fatChange >= 0 ? '−' : '+'}${weightLabel(Math.abs(snapshot.fatChange), 1)} fat${scanState || scanOnly ? '' : ` · ${weightLabel(snapshot.fedState.weight)} fed`}</div>
+        <div class="delta">${weightLabel(endpoint.weight)} · ${endpoint.bodyFatPct.toFixed(1)}% BF</div>
+        <div class="tiny">${energyLabel(snapshot.projection.totalDailyIntake)}/day incl. drinks · ${weeks} weeks</div>
+        <div class="tiny">${weightValue(low)}–${weightLabel(high)} · ${endpoint.bodyFatPctLow.toFixed(1)}–${endpoint.bodyFatPctHigh.toFixed(1)}% BF</div>
       </div>
     `;
   }).join('');
   document.getElementById('scenarioCompareGrid').innerHTML = compareRows;
 
   updateScenarioForecastChart({ calories: cal, weeks, sleep: sleepHours, drinks: drinkNights, targetBfPct }, rangeDays, rangeSleep);
-  const scenarioTdee = workingTDEEProfile(rangeDays);
+  const scenarioTdee = workingTDEEProfile(planningHistory(rangeDays));
   const scenarioBaselineExclusions = baselineExclusionSummary(rangeDays);
-  const scenarioSourceText = scenarioTdee.source === 'bayesian_timeline'
+  const scenarioSourceText = scenarioTdee.source === 'bayesian_current' ? 'the current Bayesian maintenance estimate'
+    : scenarioTdee.source === 'bayesian_timeline'
     ? `a rolling Bayesian, steps-aware maintenance estimate ending ${rangeDays[rangeDays.length - 1]?.date}`
     : scenarioTdee.source === 'bayesian'
       ? 'the full-range Bayesian maintenance posterior'
-      : 'the selected-range trend and logged intake';
+      : 'the weight trend and logged intake through the selected end date';
   const creatineAssumption = `Creatine is modeled as roughly ${creatineWaterRangeLabel(CREATINE_FULL_WATER_LBS)} of non-fat water at full saturation. The model includes the ${formatShortDate(CREATINE_PAUSE_DATE)} pause, a ${CREATINE_WASHOUT_DAYS}-day washout assumption, and reloading from the retained level beginning ${formatShortDate(CREATINE_RESTART_DATE)} over ${CREATINE_RAMP_DAYS} days; calculations subtract the modeled amount from tissue trend and add it back to lean/water scale weight.`;
   document.getElementById('scenarioAssumptions').textContent = scenarioPlannerMode === 'goal'
     ? `Assumptions: working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}, time-to-goal uses the effective deficit from this setup, target BF is solved from the Apr 8 DXA cut-state anchor with the Jan 6 DXA as the fuller fed-state bracket, and the chart auto-extends far enough to show the goal path. ${creatineAssumption} Current Setup uses your last 7 ${recentWindow.source === 'non_vacation' ? 'non-vacation' : 'range'} days.${scenarioBaselineExclusions ? ` Vacation / diet-break tags stay visible in the selected range, but baseline-cut cross-checks exclude ${scenarioBaselineExclusions.text}.` : ''}`
@@ -3488,9 +3587,9 @@ function runScenarioPlanner() {
       ? 'The model uses changes in creatine water since the scan and no fed or cut adjustment.'
       : `The cut equivalent removes ${weightLabel(activeScaleStateGap(), 1)} of modeled non-fat mass.`;
     document.getElementById('scenarioAssumptions').textContent =
-      `${formatShortDate(scenarioAnchor.date)} DXA · ${weightLabel(scenarioAnchor.totalMass)} home scale at ${scenarioAnchor.bodyFatPct.toFixed(1)}% reported BF. ${basis} For adjusted weight loss, the model assumes ${((1 - split) * 100).toFixed(1)}% fat and ${(split * 100).toFixed(1)}% fat-free mass. Working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}.`;
+      `${formatShortDate(scenarioAnchor.date)} DXA · ${weightLabel(scenarioAnchor.totalMass)} ${scenarioAnchor.local ? "scan mass" : "home scale"} at ${scenarioAnchor.bodyFatPct.toFixed(1)}% reported BF. ${basis} For adjusted weight loss, the model assumes ${((1 - split) * 100).toFixed(1)}% fat and ${(split * 100).toFixed(1)}% fat-free mass. Working maintenance ~${energyLabel(scenarioTdee.maintenance)} from ${scenarioSourceText}.`;
   }
-  document.getElementById('scenarioAssumptions').textContent += ` Food excludes alcohol; estimated alcohol is added once using the same drink parser as the dashboard. ${alcoholBasis}. Sleep is context only and adds no calorie penalty.`;
+  document.getElementById('scenarioAssumptions').textContent += ` ${gainModelNote(scenarioAnchor, rangeDays)} Maingain uses the midpoint of 0–50 kcal/day above maintenance. Adjust food calories to test a different surplus. Alcohol is added once. ${alcoholBasis}. Sleep is context only. Weight ranges vary maintenance using a 3,500 kcal/lb approximation. Body fat ranges vary the split at the central weight.`;
   const forecastCopy = document.getElementById('scenarioForecastCopy');
   if (forecastCopy) {
     forecastCopy.textContent = scenarioPlannerMode === 'goal'

@@ -33,10 +33,70 @@ test('chart factories run once and only for visible sections of the requested ta
   assert.deepEqual(mounted, ['summary', 'daily', 'more']);
 });
 
-const [rangeHighlight] = vm.runInNewContext(
-  source.slice(0, source.indexOf('const macroTimelineDateKeys')),
-  { Chart: { register: (...plugins) => plugins } }
+const { rangeHighlightPlugin: rangeHighlight, heroPhaseBands, heroPhasePlugin } = vm.runInNewContext(
+  source.slice(0, source.indexOf('const macroTimelineDateKeys')) +
+    '\n;({ rangeHighlightPlugin, heroPhaseBands, heroPhasePlugin })',
+  { Chart: { register() {} }, resolvedTheme: () => 'dark' }
 );
+
+function drawPhases(dates, getPixelForValue, width = 300) {
+  const fills = [];
+  const titles = [];
+  const dividers = [];
+  const chartArea = { left: 20, right: 20 + width, top: 32, bottom: 132 };
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, roundRect() {}, fill() {},
+    setLineDash() {}, lineTo() {}, stroke() {},
+    moveTo(x) { dividers.push(x); },
+    measureText(text) { return { width: text.length * 6 }; },
+    fillText(text, x, y) {
+      assert.ok(y < chartArea.top);
+      titles.push([text, x]);
+    },
+    fillRect(x, y, width, height) {
+      assert.equal(height, chartArea.bottom - chartArea.top);
+      assert.ok(this.globalAlpha >= 0.2);
+      fills.push([this.fillStyle, x, width]);
+    }
+  };
+  heroPhasePlugin.beforeDraw({
+    ctx, chartArea, scales: { x: { getPixelForValue } }, data: { labels: dates }
+  }, {}, { bands: heroPhaseBands(dates) });
+  return { fills, titles, dividers };
+}
+
+const yearEnd = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'];
+test('hero phases meet halfway between Dec 31 and Jan 1', () => {
+  const { fills, titles, dividers } = drawPhases(yearEnd, i => 20 + i * 200, 600);
+  assert.deepEqual(fills, [['#4ba3ff', 20, 300], ['#ff955e', 320, 300]]);
+  assert.deepEqual(titles, [
+    ['2026 · Cut', 170], ['2027 · Maingain / lean bulk', 470], ['Jan 1', 320]
+  ]);
+  assert.deepEqual(dividers, [320]);
+});
+
+test('narrow phase headers shorten or omit text without moving the boundary', () => {
+  const mobile = drawPhases(yearEnd, i => 20 + i * 70, 210);
+  assert.deepEqual(mobile.titles, [['2026 · Cut', 72.5], ['2027 · Maingain', 177.5]]);
+  const sliver = drawPhases(yearEnd, i => 20 + i * 196);
+  assert.deepEqual(sliver.titles, [['2026 · Cut', 167]]);
+  assert.deepEqual(sliver.dividers, [314]);
+});
+
+test('hero shading clips to the visible dates after zooming and panning', () => {
+  const cut = drawPhases(yearEnd, i => 20 + i * 300);
+  const bulk = drawPhases(yearEnd, i => 20 + (i - 2) * 300);
+  assert.deepEqual(cut.fills, [['#4ba3ff', 20, 300]]);
+  assert.deepEqual(bulk.fills, [['#ff955e', 20, 300]]);
+  assert.deepEqual([...cut.dividers, ...bulk.dividers], []);
+});
+
+test('hero shading handles a single day and leaves unconfigured years blank', () => {
+  assert.deepEqual(drawPhases(['2026-12-22']).fills, [['#4ba3ff', 20, 300]]);
+  assert.deepEqual(drawPhases(['2028-01-01']).fills, []);
+  assert.deepEqual(drawPhases([]).fills, []);
+});
+
 const dateKeys = Array.from({ length: 335 }, (_, i) =>
   new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10)
 );

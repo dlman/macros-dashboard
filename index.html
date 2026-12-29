@@ -14,7 +14,7 @@
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
-<link rel="stylesheet" href="./styles.css?v=82ae1cc18796">
+<link rel="stylesheet" href="./styles.css?v=df4ec1bf2a31">
 </head>
 <body>
 
@@ -101,6 +101,51 @@
     <div class="jump-chip-row" id="tabJumpRow"></div>
   </div>
 
+  <div class="build-toolbar" data-tab-section="overview">
+    <div class="build-switch" role="group" aria-label="Overview view">
+      <button type="button" data-overview="auto" aria-pressed="true">Auto</button>
+      <button type="button" data-overview="cut" aria-pressed="false">Cut</button>
+      <button type="button" data-overview="build" aria-pressed="false">Build</button>
+    </div>
+    <span id="overviewScope"></span>
+    <button type="button" class="hdr-btn" id="buildEdit" aria-controls="buildTools" aria-expanded="false">Plan &amp; check-ins</button>
+  </div>
+  <section class="build-tools" id="buildTools" data-tab-section="overview" hidden aria-label="Plan and check-ins">
+    <form id="buildPlanForm">
+      <h3>Build targets</h3>
+      <div class="build-actions"><button type="button" class="hdr-btn" data-plan="maingain">Maingain</button><button type="button" class="hdr-btn" data-plan="lean_bulk">Lean bulk</button></div>
+      <label>Above maintenance · kcal/day<input name="offset" type="number" min="0" max="300" step="1" required></label>
+      <div class="build-fields">
+        <label>Min lb/week<input name="low" type="number" min="0" max="2" step="0.01" required></label>
+        <label>Max lb/week<input name="high" type="number" min="0" max="2" step="0.01" required></label>
+      </div>
+      <p>Planning assumptions only. The daily range is ±100 kcal around the target, including drinks.</p>
+      <button class="hdr-btn">Save plan</button>
+    </form>
+    <form id="buildCheckForm">
+      <h3>Optional weekly check-in</h3>
+      <label>Date<input name="date" type="date" required></label>
+      <div class="build-fields">
+        <label>Waist · inches<input name="waist" type="number" min="1" step="any"></label>
+        <label>Reference lift · lb<input name="lift" type="number" min="1" step="any"></label>
+      </div>
+      <p>Use the same exercise and rep count each time. Pick an existing date to edit a check-in.</p>
+      <div class="build-actions"><button class="hdr-btn">Save check-in</button><button type="button" class="hdr-btn" data-remove="checks">Remove</button></div>
+      <div class="build-history" id="buildChecks"></div>
+    </form>
+    <form id="buildScanForm">
+      <h3>DXA report</h3>
+      <label>Scan date<input name="date" type="date" min="2026-12-31" required></label>
+      <div class="build-fields">
+        <label>Total mass · lb<input name="totalMass" type="number" min="1" step="any" required></label>
+        <label>Body fat · %<input name="bodyFatPct" type="number" min="0.1" max="99.9" step="any" required></label>
+      </div>
+      <label>Lean mass excluding bone · lb<input name="leanMass" type="number" min="1" step="any" required></label>
+      <div class="build-actions"><button class="hdr-btn">Save scan</button><button type="button" class="hdr-btn" data-remove="scans">Remove</button></div>
+      <div class="build-history" id="buildScans"></div>
+    </form>
+    <p class="build-local">Plans, check-ins and additional scans stay in this browser. They do not change the synced data or cut targets. <strong id="buildStatus" role="status"></strong></p>
+  </section>
   <div class="hero-stage" data-tab-section="overview">
     <div class="hero-main">
       <div class="hero-copy">
@@ -110,9 +155,10 @@
         </div>
         <p id="heroSubtitle">This top panel turns the selected range into an immediate read: weight direction, calorie discipline, and recovery signal before the dense analysis starts.</p>
       </div>
-      <div class="hero-chart"><canvas id="heroWeightChart"></canvas></div>
+      <div class="hero-chart"><canvas id="heroWeightChart" role="img" aria-label="Weight trend. Blue shows the 2026 cut. Orange shows the 2027 maingain or lean bulk."></canvas></div>
     </div>
-    <div class="hero-side">
+    <div id="buildSidebar" class="build-side" hidden></div>
+    <div class="hero-side" id="cutSidebar">
       <div class="hero-mini">
         <div class="label">Average Food Intake</div>
         <h3 id="heroCalValue">—</h3>
@@ -134,6 +180,7 @@
     </div>
   </div>
 
+  <section id="buildOverview" data-tab-section="overview" hidden aria-label="Build progress"></section>
   <div class="bf-milestone-strip" id="bodyFatMilestoneStrip" data-tab-section="overview"></div>
   <div class="year-end-runway" id="yearEndRunway" data-tab-section="overview"></div>
 
@@ -563,7 +610,7 @@
         <div class="explore-module-inner">
           <div class="section-title" id="exploreScenarioSection" style="margin-top:0;">🔮 Scenario Planner</div>
           <div class="whatif-card">
-            <h3>Test maintenance, cut, and alcohol scenarios against your current trend.</h3>
+            <h3>Compare maintenance, maingaining, surplus and cut scenarios.</h3>
             <div class="trust-row trust-inline" style="margin-bottom:12px;">
               <span class="trust-pill projected">Projected</span>
               <span class="trust-pill estimated">Estimated maintenance and alcohol</span>
@@ -575,6 +622,10 @@
             <div class="scenario-presets" id="scenarioPresetRow">
               <button class="scenario-btn" data-preset="current">Current Setup</button>
               <button class="scenario-btn" data-preset="maintain">True Maintenance</button>
+              <button class="scenario-btn" data-preset="maingain">Maingain · +25</button>
+              <button class="scenario-btn" data-preset="small_surplus">Small · +100</button>
+              <button class="scenario-btn" data-preset="moderate_surplus">Moderate · +200</button>
+              <button class="scenario-btn" data-preset="higher_surplus">Higher · +300</button>
               <button class="scenario-btn" data-preset="mild_cut">Lean Cut</button>
               <button class="scenario-btn" data-preset="aggressive_cut">Aggressive Cut</button>
               <button class="scenario-btn" data-preset="better_sleep">Fewer Drink Nights</button>
@@ -588,8 +639,8 @@
               </div>
               <div class="whatif-field" data-whatif-mode="horizon">
                 <label>Weeks</label>
-                <input type="number" id="whatifWeeks" value="4">
-                <input type="range" id="whatifWeeksSlider" min="2" max="16" step="1" value="4">
+                <input type="number" id="whatifWeeks" value="4" min="1" max="24">
+                <input type="range" id="whatifWeeksSlider" min="1" max="24" step="1" value="4">
               </div>
               <div class="whatif-field" data-whatif-mode="goal" hidden>
                 <label>Target BF %</label>
@@ -603,7 +654,7 @@
               <div class="whatif-field">
                 <label>Drink Nights / Week</label>
                 <input type="number" id="whatifDrinks" value="1" min="0" max="7" step="0.5" class="wide">
-                <input type="range" id="whatifDrinksSlider" min="0" max="5" step="0.5" value="1">
+                <input type="range" id="whatifDrinksSlider" min="0" max="7" step="0.1" value="1">
               </div>
               <button class="hdr-btn" id="whatifCalcBtn" style="margin-bottom:0;">Calculate</button>
             </div>
@@ -623,6 +674,7 @@
                 <canvas id="scenarioForecastChart"></canvas>
               </div>
             </div>
+            <div id="scenarioComposition" hidden></div>
             <div class="scenario-grid" id="scenarioResultGrid"></div>
             <div class="mini-panel" style="margin-top:12px;">
               <div class="eyebrow">Preset Comparison</div>
@@ -810,9 +862,11 @@
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
 <script defer src="./js/data.js?v=2d52e6a364dc"></script>
-<script defer src="./js/core.js?v=a6d29ec11798"></script>
+<script defer src="./js/core.js?v=7a59177e0690"></script>
 <script defer src="./js/weekly-planning.js?v=028787972683"></script>
 <script defer src="./js/weekly-planning-ui.js?v=c934ec3d1ec3"></script>
-<script defer src="./js/charts.js?v=99ecbd30009c"></script>
-<script defer src="./js/interactions.js?v=368d71e9d6f2"></script>
+<script defer src="./js/charts.js?v=1190cd457a44"></script>
+<script defer src="./js/growth.js?v=d1b41b25f923"></script>
+<script defer src="./js/growth-ui.js?v=37891cbed2a6"></script>
+<script defer src="./js/interactions.js?v=f993d0a928b3"></script>
 </body></html>

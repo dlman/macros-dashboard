@@ -718,7 +718,7 @@ function bindScenarioFieldPair(inputId, sliderId) {
   if (!input || !slider) return;
   const syncValue = (source, target) => {
     target.value = source.value;
-    scenarioPreset = '';
+    if (inputId === 'whatifCal' || inputId === 'whatifDrinks') scenarioPreset = '';
     syncScenarioPresetButtons();
   };
   input.addEventListener('input', () => syncValue(input, slider));
@@ -734,7 +734,11 @@ document.querySelectorAll('.scenario-btn').forEach(btn => {
     const defaults = getScenarioDefaults(getRangeDays(), getSleepForDaysUnfiltered(getRangeDays()));
     scenarioPreset = btn.dataset.preset;
     const presetValues = defaults[scenarioPreset] || defaults.current;
-    setScenarioInputs(presetValues);
+    if (SURPLUS_PRESETS[scenarioPreset]) {
+      scenarioPlannerMode = 'horizon';
+      syncScenarioModeUi();
+    }
+    setScenarioInputs({ ...presetValues, weeks: scenarioWeeks() });
     syncScenarioPresetButtons();
     scenarioFormInitialized = true;
     runScenarioPlanner();
@@ -756,12 +760,6 @@ document.querySelectorAll('#bodyCompStateToggle .mtab').forEach(btn => {
 });
 document.getElementById('whatifGoalBf').defaultValue = WORKING_BODY_FAT_PCT;
 document.getElementById('whatifGoalBfSlider').defaultValue = WORKING_BODY_FAT_PCT;
-['whatifCal', 'whatifWeeks', 'whatifGoalBf', 'whatifDrinks'].forEach(id => {
-  document.getElementById(id).addEventListener('input', () => {
-    scenarioPreset = '';
-    syncScenarioPresetButtons();
-  });
-});
 [
   ['whatifCal', 'whatifCalSlider'],
   ['whatifWeeks', 'whatifWeeksSlider'],
@@ -1195,12 +1193,13 @@ function renderDxaHistory(days) {
   summary.innerHTML = `
     <div class="dxa-scan-heading"><strong>Latest DXA · ${scanDate(latest.date)} · ${latest.bodyFatPct.toFixed(1)}% BF</strong><span>${metrics}</span></div>
     <table class="dxa-history" aria-label="DXA measurements"><thead><tr><th>Scan</th><th>BF</th><th>Fat</th><th>Lean</th><th>Bone</th><th>VAT</th></tr></thead>
-      <tbody>${scans.map(scan => `<tr><th scope="row">${formatShortDate(scan.date)}</th>
+      <tbody>${scans.map(scan => `<tr><th scope="row">${scanDate(scan.date)}</th>
         <td>${scan.bodyFatPct.toFixed(1)}%</td><td>${mass(scan.reportedFatMass ?? scan.fatMass)}</td>
         <td>${mass(scan.reportedLeanMass ?? scan.leanMass)}</td><td>${mass(scan.reportedBoneMass ?? scan.boneMass)}</td>
         <td>${weightValue(scan.visceralFat, 2) ?? '—'}</td></tr>`).join('')}</tbody>
     </table>
     <div class="dxa-scan-note">Mass in ${weightUnit()} · lean excludes bone · VAT = visceral fat. ${latest.context || ''}</div>
+    <div class="dxa-scan-note">Gain model · ${gainModelNote(latest, days)}</div>
     ${profile ? renderDxaCalibration(profile, expanded) : ''}`;
 }
 
@@ -1967,7 +1966,8 @@ function refreshDashboard() {
     mountTabCharts(activeTab);
     attachChartZoomHandlers();
     if (activeTab === 'overview') {
-      renderExecutiveSummary();
+      if (syncOverviewView()) renderBuildOverview(filteredDays);
+      else renderExecutiveSummary();
       if (open('weeklyReportShell')) renderWeeklyReport();
     } else if (activeTab === 'progress') {
       if (open('progressHeatmapShell')) renderHeatmap();
@@ -2028,11 +2028,11 @@ function refreshDashboard() {
 function refreshScenario() {
   const scenarioDefaults = getScenarioDefaults(getRangeDays(), getSleepForDaysUnfiltered(getRangeDays()));
   if (!scenarioFormInitialized) {
-    setScenarioInputs(scenarioDefaults.current);
+    setScenarioInputs({ ...scenarioDefaults.current, weeks: scenarioWeeks() });
     scenarioPreset = 'current';
     scenarioFormInitialized = true;
   } else if (scenarioPreset && scenarioDefaults[scenarioPreset]) {
-    setScenarioInputs(scenarioDefaults[scenarioPreset]);
+    setScenarioInputs({ ...scenarioDefaults[scenarioPreset], weeks: scenarioWeeks() });
   }
   syncScenarioPresetButtons();
   runScenarioPlanner();
@@ -2127,5 +2127,6 @@ window.addEventListener('scroll', () => {
   document.getElementById('backToTopBtn').classList.toggle('show', window.scrollY > 640);
 });
 
+bindBuildControls();
 refreshDashboard();
 console.log('Dashboard v4 loaded with decision-support analysis and live filters.');

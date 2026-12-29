@@ -9,11 +9,30 @@ Personal nutrition, weight, sleep, and training dashboard built as a static mult
 - `js/data.js`: raw nutrition and sleep datasets
 - `js/core.js`: shared state, helpers, and analytics logic
 - `js/charts.js`: chart setup and chart update logic
+- `js/growth.js` and `js/growth-ui.js` handle the Build overview, check-ins and composition scenarios.
 - `js/interactions.js`: UI wiring, exports, settings, and initialization
 
 ## Local Use
 
 Open `index.html` in a browser.
+
+## Build overview
+
+Auto shows Cut for ranges ending in 2026 and Build for ranges ending in 2027 onward. Choose Build to preview with earlier logs. The graph follows the selected dates and event filters. Weekly reviews use all completed days ending at the range cutoff, even for a shorter chart. The review excludes pre-2027 days once the build starts.
+
+Use **Plan & check-ins** to edit the surplus and gain range, record waist and a reference lift at consistent reps, and enter completed DXA reports from December 31, 2026 onward. The first such scan anchors progress. Enter the report’s total mass, body fat percentage and lean mass excluding bone. The model derives bone mass as the remainder. Entries live in this browser’s local storage and won’t sync across devices. Keep the original reports.
+
+The initial plans are editable examples. Maingain starts at +25 kcal/day and 0–0.10 lb/week. Lean bulk starts at +100 kcal/day and 0.10–0.30 lb/week. The daily band is ±100 kcal around current estimated maintenance plus the chosen offset. Food and alcohol both count. Cumulative balance compares logged intake with historical maintenance for the range. Projections hold intake and maintenance constant and use the existing 3,500 kcal/lb approximation. Weight ranges vary maintenance, with ±150 kcal/day as a fallback when a range is unavailable.
+
+The weekly review is advisory. It compares first and last weekly means across 28 days and checks both 14-day halves independently. Each week needs six intake days and four weights. Stale logs, historical views, vacation, diet breaks, conflicting trends and intake outside the target band trigger Hold. Marked shifts in activity or recovery can also pause changes. Missing check-ins reduce confidence. Suggestions move the offset by up to 50 kcal/day within the 0–300 range. They never edit saved targets. The thresholds and confidence labels are planning heuristics.
+
+## Composition scenarios
+
+Explore adds +25, +100, +200 and +300 kcal/day scenarios to maintenance and the original presets. Each offsets food for the estimated drink calories. Change the food input to try any other surplus. The planner uses the selected horizon for all comparisons.
+
+The starting gain assumption allocates 20% of tissue gain to fat-free mass plus 5 percentage points per weekly lifting day up to four and up to 10 points for protein consistency. Repeat DXAs at least 14 days apart with at least 1 lb of creatine-adjusted gain update this assumption separately from loss calibration. The model weights the difference between the observed and assumed share by squared gain, with a four-pound prior. The adjusted share stays within 5–70%. Weights alone cannot resolve recomposition. The central case assumes no exchange at stable weight. The outer cases vary the split and allow ±0.25 lb of equal lean-for-fat exchange per 30 days.
+
+These illustrative coefficients have no validated individual prediction accuracy. Faster gain can increase fat gain, and hydration can change DXA lean readings. [Helms et al. on energy surpluses](https://pubmed.ncbi.nlm.nih.gov/37914977/) and [Bone et al. on DXA and fluid shifts](https://pubmed.ncbi.nlm.nih.gov/28410328/).
 
 ## Body fat calibration
 
@@ -23,7 +42,7 @@ For each completed interval the dashboard predicts body fat using only the prece
 
 The first three pre-scan estimates and their inputs are frozen in `DXA_FORECAST_HISTORY` in `js/core.js`. The revision on each entry identifies the original code and data. For a previous share `s`, original prediction `p`, and adjusted loss `x` as a percentage of the forecast weight, the replay at share `t` is `p + x × (t − s)`. The fit minimizes squared errors in percentage points, with one prior observation at 20% fat-free share and 5% adjusted loss. The fit is constrained to 5–40% fat-free share. Those choices stabilize a small sample. The range uses the original root mean squared error as a minimum margin and varies the share by that error divided by the square root of the summed squared loss percentages including the prior. It is a sensitivity range with no guaranteed coverage.
 
-To add a scan, append a chronological entry to `DXA_SCANS` following `DXA_SCAN_DECEMBER`. Use the same-day home weight for `totalMass`, the reported percentage for `bodyFatPct`, and consistent fat, lean and bone masses. Keep rounded report values in the separate `reported…` fields. Use `state: 'scan'` for the same basis as December. The dashboard reconstructs the pre-scan forecast from earlier weigh-ins, excluding the new measurement and all later dates. It skips fitting intervals without adjusted loss or at least three distinct weigh-in days in the preceding week. A skipped scan still anchors subsequent estimates. Run `python3 scripts/update_data_asset_version.py` and `python3 scripts/validate_dashboard_build.py` after edits.
+To include a scan in the shared dashboard, append a chronological entry to `BUILT_IN_SCANS` following `DXA_SCAN_DECEMBER`. Use the same-day home weight for `totalMass`, the reported percentage for `bodyFatPct`, and consistent fat, lean and bone masses. Keep rounded report values in the separate `reported…` fields. Use `state: 'scan'` for the same basis as December. The dashboard reconstructs the pre-scan forecast from earlier weigh-ins, excluding the new measurement and all later dates. Loss calibration stops at the build baseline and skips intervals without adjusted loss or at least three distinct weigh-in days in the preceding week. A skipped scan still anchors subsequent estimates. Run `python3 scripts/update_data_asset_version.py` and `python3 scripts/validate_dashboard_build.py` after edits.
 
 ## GitHub Pages
 
