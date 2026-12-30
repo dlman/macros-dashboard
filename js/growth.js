@@ -41,12 +41,12 @@ function withBuildPlan(state, plan, today = localDateISO()) {
 }
 
 // The live estimate pools recent and historical data. The rolling timeline
-// alone cannot recover it later. Keep the estimate seen each Build day,
+// alone cannot recover it later. Keep each maintenance and Build estimate,
 // and use only earlier logs to reconstruct dates the browser never saw.
 const BUILD_MAINTENANCE_STORAGE = 'macros_dashboard_build_maintenance_v1';
 const maintenanceByDay = new Map();
 function rememberBuildMaintenance(today = localDateISO()) {
-  if (today < BUILD_START) return;
+  if (today < MAINTENANCE_START) return;
   try {
     const saved = JSON.parse(localStorage.getItem(BUILD_MAINTENANCE_STORAGE) || '{}');
     for (const [date, value] of Object.entries(saved)) {
@@ -74,6 +74,13 @@ function buildMaintenanceOn(date) {
 function buildTargetOn(date) {
   const maintenance = buildMaintenanceOn(date);
   return maintenance == null ? null : maintenance + buildPlanOn(date).offset;
+}
+
+function phaseCalorieBand(date) {
+  const phase = phaseOn(date);
+  if (phase === 'cut') return null;
+  const target = phase === 'maintenance' ? buildMaintenanceOn(date) : buildTargetOn(date);
+  return { phase, target, tolerance: BUILD_TOLERANCE };
 }
 
 function buildWeightPace(date, index = macroByDate) {
@@ -135,7 +142,7 @@ function buildCalorieReview(weeks, plan, maintenance, { waist, lift, stale, prev
   const result = { early, pace14, pace28, target, average, steps, sleep, recovery, waist, lift,
     action: 'Hold', delta: 0, confidence: 'Low' };
   const hold = (reason, confidence = 'Low') => ({ ...result, reason, confidence });
-  if (preview) return hold('Preview using your cut logs. Changes are paused until four weeks of build data are available.');
+  if (preview) return hold('Preview using earlier logs. Changes are paused until four weeks of Build data are available.');
   if (stale) return hold('The latest log is stale or this is a historical range. Review current data before making a change.');
   if (!Number.isFinite(target) || ![average, early, pace14, pace28].every(Number.isFinite))
     return hold('Collect four weeks with at least four weigh-ins and six complete intake days each week.');

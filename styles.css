@@ -444,6 +444,11 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
 .heatmap-container { background: var(--bg-card); border: 1px solid var(--border-card); border-radius: 12px; padding: 20px 22px; margin-bottom: 24px; }
 .heatmap-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
 .heatmap-header h3 { font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.8px; }
+.heatmap-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+#heatmapYears { width: auto; }
+#heatmapYears .mtab { font-size: 12px; font-variant-numeric: tabular-nums; }
+#heatmapYears span { padding: 3px 9px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+#heatmapScope { margin-bottom: 10px; }
 .heatmap-grid { display: flex; flex-direction: column; gap: 4px; }
 .heatmap-row { display: grid; grid-template-columns: 36px repeat(31, minmax(0, 32px)); align-items: center; gap: 4px; }
 .heatmap-row .row-label { font-size: 11px; color: var(--text-faint); width: 32px; text-align: right; margin-right: 4px; }
@@ -452,6 +457,8 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
 .heatmap-cell.out-of-range { opacity: 0.22; filter: grayscale(0.25); }
 .heatmap-cell.empty { background: var(--bg-input); opacity: 0.3; cursor: default; }
 .heatmap-cell.empty:hover { transform: none; box-shadow: none; }
+.heatmap-cell.maintenance-day { outline: 2px solid #bd9bff; outline-offset: -2px; }
+.heatmap-cell.maintenance-day.empty { outline-style: dashed; opacity: .65; cursor: help; }
 .heatmap-cell.vacation-gap {
   background:
     repeating-linear-gradient(
@@ -1114,6 +1121,7 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
   .chart-wrapper.medium { height: 196px; }
   .chart-wrapper.short { height: 144px; }
   .heatmap-scroll { overflow-x: auto; }
+  .heatmap-heading { width: 100%; justify-content: space-between; }
   .heatmap-grid { width: max-content; min-width: 100%; }
   .heatmap-row { grid-template-columns: 36px repeat(31, 28px); }
   .heatmap-row .row-label { position: sticky; left: 0; z-index: 3; align-self: stretch; display: grid; align-items: center; background: var(--bg-card); box-shadow: 5px 0 var(--bg-card); }
@@ -1299,6 +1307,15 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
 }
 .build-switch button[aria-pressed=true] { background: var(--bg-toggle-active); color: var(--text-primary); }
 .build-switch button[data-overview=build][aria-pressed=true] { background: #ff955e; color: #151c2f; }
+.build-switch button[data-overview=maintenance][aria-pressed=true] { background: #bd9bff; color: #151c2f; }
+.build-side .maintenance-card { border-color: color-mix(in srgb, #bd9bff 60%, var(--border-card)); }
+.maintenance-card .build-tag { background: #bd9bff; color: #151c2f; }
+.phase-timeline { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 0 5px; color: var(--text-muted); font-size: 12px; }
+.phase-timeline span { display: flex; align-items: center; gap: 5px; }
+.phase-timeline span::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: #4ba3ff; }
+.phase-timeline span:nth-child(2)::before { background: #bd9bff; }
+.phase-timeline span:nth-child(3)::before { background: #ff955e; }
+.phase-timeline strong { color: var(--text-primary); }
 .build-head { justify-content: space-between; gap: 7px; }
 .build-tools, .build-columns, .build-pair, .build-four, .build-fields, .build-side, #buildOverview {
   display: grid; gap: 12px; min-width: 0;

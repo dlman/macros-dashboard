@@ -8,22 +8,71 @@ const buildStat = (name, value, hint) => `<div class="build-stat"><span>${name}<
 
 function syncOverviewView() {
   const end = getRangeDays().at(-1)?.date;
-  const building = overviewChoice === 'build' || overviewChoice === 'auto' && end >= BUILD_START;
+  const phase = overviewChoice === 'auto' ? overviewPhase(end) : overviewChoice;
+  const maintaining = phase === 'maintenance';
   for (const id of ['cutSidebar', 'bodyFatMilestoneStrip', 'yearEndRunway', 'overviewSummarySection',
-      'forecastStrip', 'cutInsightStrip', 'stickySummary']) buildEl(id).hidden = building;
-  buildEl('buildSidebar').hidden = buildEl('buildOverview').hidden = !building;
+      'forecastStrip', 'cutInsightStrip', 'stickySummary']) buildEl(id).hidden = phase !== 'cut';
+  buildEl('buildSidebar').hidden = phase === 'cut';
+  buildEl('buildOverview').hidden = phase !== 'build';
   document.querySelectorAll('[data-overview]').forEach(button =>
     button.setAttribute('aria-pressed', String(button.dataset.overview === overviewChoice)));
-  buildEl('overviewScope').textContent = building
-    ? end < BUILD_START ? '2027 preview · based on your current trend' : 'Building · review through ' + buildDate(end)
-    : overviewChoice === 'auto' ? 'Cut · switches to Build with 2027 data' : 'Cut · deadline and milestones';
+  buildEl('overviewScope').textContent = {
+    maintenance: 'Maintenance · Dec 29–31, 2026',
+    build: end < BUILD_START ? 'Build preview · starts Jan 1, 2027' : 'Building · review through ' + buildDate(end),
+    cut: 'Cut history · ended Dec 29, 2026'
+  }[phase];
   renderTabChrome();
-  if (building) {
-    buildEl('tabChromeSub').textContent = 'Track your pace, calorie target and changes since your baseline scan.';
+  if (phase !== 'cut') {
+    buildEl('tabChromeSub').textContent = maintaining
+      ? 'The cut ended Dec 29. Maintenance runs through the Dec 31 DXA, followed by Build on Jan 1.'
+      : 'Track your pace, calorie target and changes since your baseline scan.';
     const summary = buildEl('tabJumpRow').querySelector('[data-jump-target="#overviewSummarySection"]');
-    if (summary) { summary.dataset.jumpTarget = '#buildOverview'; summary.textContent = 'Build progress'; }
+    if (summary) {
+      summary.dataset.jumpTarget = maintaining ? '#buildSidebar' : '#buildOverview';
+      summary.textContent = maintaining ? 'Maintenance' : 'Build progress';
+    }
   }
-  return building;
+  return phase;
+}
+
+function renderMaintenanceOverview(filteredDays) {
+  const today = localDateISO();
+  const completed = getAnalyticsDays();
+  const latest = completed.at(-1)?.date;
+  const end = getRangeDays().at(-1)?.date;
+  const current = end === latest && phaseOn(today) === 'maintenance';
+  const targetDate = current ? today : phaseOn(end) === 'maintenance' ? end : MAINTENANCE_START;
+  const target = buildMaintenanceOn(targetDate);
+  const logs = completed.filter(d => phaseOn(d.date) === 'maintenance' && d.calories > 0);
+  const score = calorieAdherence(logs);
+  const scan = DXA_SCANS.find(s => s.date === BUILD_BASELINE_DATE);
+  const plan = buildPlanOn(BUILD_START);
+  renderHeroWeightChart(filteredDays, current);
+  buildEl('heroTitle').textContent = 'Maintenance';
+  buildEl('heroSubtitle').textContent = 'The cut ended Dec 29. The plan is to eat at maintenance through the Dec 31 DXA and start Build on Jan 1.';
+  buildEl('buildSidebar').innerHTML = `
+    <article class="build-card maintenance-card">
+      <div class="build-head"><span class="eyebrow">Estimated maintenance</span><span class="build-tag">${formatShortDate(targetDate)}</span></div>
+      <h3>${target == null ? 'Estimate pending' : energyLabel(target) + '/day'}</h3>
+      <p>${target == null ? 'Waiting for more weigh-ins.' : `${energyValue(target - BUILD_TOLERANCE).toLocaleString()}–${energyLabel(target + BUILD_TOLERANCE)} including drinks. No planned deficit or surplus.`}</p>
+      <div class="build-pair">
+        ${buildStat('Average intake', logs.length ? energyLabel(avgEffectiveCalories(logs)) : '—', 'Maintenance days only')}
+        ${buildStat('In range', score.total ? `${score.count}/${score.total} days` : 'Pending', 'Completed logs only')}
+      </div>
+      <p>${logs.length ? `Maintenance logs through ${formatShortDate(logs.at(-1).date)}.`
+        : latest ? `Food logs complete through ${formatShortDate(latest)}. Waiting for the first maintenance log.` : 'Waiting for completed logs.'}</p>
+    </article>
+    <article class="build-card">
+      <div class="build-head"><span class="eyebrow">DXA baseline</span><span class="build-tag">${scan ? 'Recorded' : today > BUILD_BASELINE_DATE ? 'Report pending' : 'Scheduled'}</span></div>
+      <h3>${buildDate(BUILD_BASELINE_DATE)}</h3>
+      <p>${scan ? `${scan.bodyFatPct.toFixed(1)}% body fat · ${weightLabel(scan.leanMass)} lean mass`
+        : 'Enter the report under Plan &amp; check-ins to set the baseline for Build.'}</p>
+    </article>
+    <article class="build-card">
+      <div class="build-head"><span class="eyebrow">Build plan</span><span class="build-tag">${buildDate(BUILD_START)}</span></div>
+      <h3>${buildBalance(plan.offset)}/day</h3>
+      <p>${plan.offset ? 'Planned surplus above estimated maintenance.' : 'The saved plan stays at estimated maintenance.'} Applies from Jan 1.</p>
+    </article>`;
 }
 
 function gainModelNote(anchor, history) {
@@ -141,7 +190,7 @@ function renderBuildOverview(filteredDays) {
       <p>${point ? `From ${weightLabel(point.weight)} on ${buildDate(point.date)}. Ranges vary maintenance at fixed intake and use the dashboard’s 3,500 kcal/lb approximation.` : 'Waiting for a weigh-in.'}</p>
       <div class="build-four">
         ${outlook.map(p => buildStat(`${p.horizon} days · ${formatShortDate(p.date)}`, weightLabel(p.weight), `${weightValue(p.low)}–${weightLabel(p.high)}`)).join('')}
-        ${buildStat('Cumulative balance', balance ? buildBalance(-balance.totalDeficit) : '—', `${range.length} ${preview ? 'cut' : 'build'} days in range vs historical maintenance`)}
+        ${buildStat('Cumulative balance', balance ? buildBalance(-balance.totalDeficit) : '—', `${range.length} ${preview ? 'pre-Build' : 'Build'} days in range vs historical maintenance`)}
       </div>
       ${outlook.length ? `<details><summary>90-day composition scenarios</summary>${buildCasesTable(outlook.at(-1).cases)}
         <p>${buildCasesNote(outlook.at(-1).water)}</p></details>` : ''}
@@ -184,7 +233,9 @@ function bindBuildControls() {
     if (!save(BUILD_STORAGE, next)) return;
     buildState = next;
     feedback(`Plan saved from ${buildDate(next.plans.at(-1).date)}. Earlier scores are unchanged.`);
-    choose('build');
+    if (overviewChoice === 'maintenance' || (overviewChoice === 'auto' && phaseOn(localDateISO()) === 'maintenance')) {
+      refreshDashboard();
+    } else choose('build');
   });
 
   function bindRecordForm(form, history, scans) {

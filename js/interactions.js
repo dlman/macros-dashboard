@@ -31,9 +31,9 @@ function openPanel(dateStr) {
   `;
 
   const score = dayCalorieScore(day);
-  if (score?.build) macroStats.innerHTML += `<div class="mini-stat"><div class="ms-label">Incl. drinks · ${score.hit ? 'In range' : score.below ? 'Below' : 'Above'}</div>
+  if (score?.includesDrinks) macroStats.innerHTML += `<div class="mini-stat"><div class="ms-label">Incl. drinks · ${score.hit ? 'In range' : score.below ? 'Below' : 'Above'}</div>
     <div class="ms-val">${energyLabel(score.intake)}</div></div>
-    <div class="mini-stat"><div class="ms-label">Build target ±${energyLabel(BUILD_TOLERANCE)}</div><div class="ms-val">${energyLabel(score.target)}</div></div>`;
+    <div class="mini-stat"><div class="ms-label">${PHASE_LABELS[score.phase]} ±${energyLabel(BUILD_TOLERANCE)}</div><div class="ms-val">${energyLabel(score.target)}</div></div>`;
 
   // Sleep stats
   const sleep = sleepByDate[dateStr];
@@ -1347,7 +1347,7 @@ function setMonthLines(chart, months, visible, metric, target, label) {
     label: m.label,
     data: months[m.key].map(day => ({
       x: Number(day.date.slice(8)), y: metric === 'calories'
-        ? energyValue(day.date >= BUILD_START ? effectiveCalories(day) : day.calories) : day[metric], date: day.date
+        ? energyValue(day.date >= MAINTENANCE_START ? effectiveCalories(day) : day.calories) : day[metric], date: day.date
     })),
     borderColor: m.color, backgroundColor: m.bg, tension: 0.25, pointRadius: 3, pointHoverRadius: 6, borderWidth: 2, spanGaps: 1
   }));
@@ -1359,12 +1359,15 @@ function setMonthLines(chart, months, visible, metric, target, label) {
   chart.options.scales.x.ticks.maxTicksLimit = isMobileChartViewport() ? 8 : 16;
   if (target == null && metric === 'calories') {
     for (const line of [...datasets]) {
-      const points = line.data.filter(p => p.date >= BUILD_START).map(({ x, date }) => {
-        const value = buildTargetOn(date);
-        return { x, y: value == null ? null : energyValue(value) };
-      });
-      if (points.length) datasets.push({ label: `${line.label} target`, data: points, borderColor: line.borderColor,
-        borderDash: [6, 4], pointRadius: points.length === 1 ? 3 : 0, borderWidth: 1.5 });
+      for (const phase of new Set(line.data.map(p => phaseOn(p.date)))) {
+        const points = line.data.filter(p => phaseOn(p.date) === phase).map(({ x, date }) => {
+          const value = phase === 'cut' ? goals.calories : phaseCalorieBand(date).target;
+          return { x, y: value == null ? null : energyValue(value) };
+        });
+        datasets.push({ label: `${line.label} · ${PHASE_LABELS[phase]} target`, data: points,
+          borderColor: phase === 'maintenance' ? HERO_PHASES.maintenance.color : line.borderColor,
+          borderDash: [6, 4], pointRadius: points.length === 1 ? 3 : 0, borderWidth: 1.5 });
+      }
     }
   } else datasets.push({
     label, data: [{ x: start, y: target }, { x: end, y: target }],
@@ -1388,13 +1391,15 @@ function updateCaloriesChart(months) {
   });
   const summary = document.getElementById('calSummary');
   const selected = ACTIVE_MONTHS.filter(m => view.visible.includes(m.key));
-  const building = m => months[m.key][0]?.date >= BUILD_START;
-  const hasBuild = selected.some(building);
-  summary.innerHTML = selected.map(m =>
-    `<span style="--month-color:${m.color}">${m.longLabel} · ${energyLabel(building(m) ? avgEffectiveCalories(months[m.key]) : avg(months[m.key], 'calories'))}/day${building(m) ? ' incl. drinks' : ''}</span>`
-  ).join('') + (selected.some(m => !building(m)) ? `<span class="cal-target">Cut target · ${energyLabel(goals.calories)}</span>` : '')
-    + (hasBuild ? '<span class="cal-target">Dashed lines show daily Build targets</span>' : '');
-  setMonthLines(chart, months, view.visible, 'calories', hasBuild ? null : energyValue(goals.calories), 'Target');
+  const hasBands = selected.some(m => months[m.key].some(d => d.date >= MAINTENANCE_START));
+  summary.innerHTML = selected.map(m => {
+    const days = months[m.key];
+    const average = buildMean(days.map(d => d.date >= MAINTENANCE_START ? effectiveCalories(d) : d.calories));
+    return `<span style="--month-color:${m.color}">${m.longLabel} · ${energyLabel(average)}/day</span>`;
+  }).join('') + (hasBands
+    ? '<span class="cal-target">Dashed lines show phase targets. Drinks count from Dec 29, 2026.</span>'
+    : `<span class="cal-target">Cut target · ${energyLabel(goals.calories)}</span>`);
+  setMonthLines(chart, months, view.visible, 'calories', hasBands ? null : energyValue(goals.calories), 'Target');
   const bounds = calcAxisBounds(chart.data.datasets.flatMap(ds => ds.data.map(point => point.y)), useMetric ? 400 : 250);
   const step = useMetric ? 250 : 100;
   chart.options.plugins.tooltip.callbacks.label = ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y.toLocaleString()} ${energyUnit()}`;
@@ -1563,7 +1568,8 @@ function updateLiftRestChart(days) {
 
 function updateAdherenceChart(days) {
   document.getElementById('adherenceBasis').textContent = [
-    days.some(d => d.date < BUILD_START) && `Cut days count at or below ${energyLabel(goals.calories)} from food.`,
+    days.some(d => d.date < MAINTENANCE_START) && `Cut days count at or below ${energyLabel(goals.calories)} from food.`,
+    days.some(d => phaseOn(d.date) === 'maintenance') && `Dec 29–31 count within ±${energyLabel(BUILD_TOLERANCE)} of maintenance including drinks.`,
     days.some(d => d.date >= BUILD_START) && `Build days count within ±${energyLabel(BUILD_TOLERANCE)} of that day's target, including drinks.`
   ].filter(Boolean).join(' ');
   const chart = allCharts.adherenceChart;
@@ -1988,7 +1994,9 @@ function refreshDashboard() {
     mountTabCharts(activeTab);
     attachChartZoomHandlers();
     if (activeTab === 'overview') {
-      if (syncOverviewView()) renderBuildOverview(filteredDays);
+      const phase = syncOverviewView();
+      if (phase === 'maintenance') renderMaintenanceOverview(filteredDays);
+      else if (phase === 'build') renderBuildOverview(filteredDays);
       else renderExecutiveSummary();
       if (open('weeklyReportShell')) renderWeeklyReport();
     } else if (activeTab === 'progress') {

@@ -14,7 +14,7 @@
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.2.0/dist/chartjs-plugin-zoom.min.js"></script>
-<link rel="stylesheet" href="./styles.css?v=2f2d62cf1585">
+<link rel="stylesheet" href="./styles.css?v=4e31d18c1521">
 </head>
 <body>
 
@@ -105,6 +105,7 @@
     <div class="build-switch" role="group" aria-label="Overview view">
       <button type="button" data-overview="auto" aria-pressed="true">Auto</button>
       <button type="button" data-overview="cut" aria-pressed="false">Cut</button>
+      <button type="button" data-overview="maintenance" aria-pressed="false">Maintenance</button>
       <button type="button" data-overview="build" aria-pressed="false">Build</button>
     </div>
     <span id="overviewScope"></span>
@@ -112,7 +113,7 @@
   </div>
   <section class="build-tools" id="buildTools" data-tab-section="overview" hidden aria-label="Plan and check-ins">
     <form id="buildPlanForm">
-      <h3>Build targets</h3>
+      <h3>Build targets · from Jan 1, 2027</h3>
       <div class="build-actions"><button type="button" class="hdr-btn" data-plan="maingain">Maingain</button><button type="button" class="hdr-btn" data-plan="lean_bulk">Lean bulk</button></div>
       <label>Above maintenance · kcal/day<input name="offset" type="number" min="0" max="300" step="1" required></label>
       <div class="build-fields">
@@ -155,7 +156,12 @@
         </div>
         <p id="heroSubtitle">This top panel turns the selected range into an immediate read: weight direction, calorie discipline, and recovery signal before the dense analysis starts.</p>
       </div>
-      <div class="hero-chart"><canvas id="heroWeightChart" role="img" aria-label="Weight trend. Blue shows the 2026 cut. Orange shows the 2027 maingain or lean bulk."></canvas></div>
+      <div class="hero-chart"><canvas id="heroWeightChart" role="img" aria-label="Weight trend. Blue marks the cut, violet marks maintenance from December 29 through the December 31 DXA, and orange marks the Build phase from January 1, 2027."></canvas></div>
+      <div class="phase-timeline" id="phaseTimeline" hidden>
+        <span>Cut ended <strong>Dec 29</strong></span>
+        <span>Maintenance <strong>Dec 29–31</strong></span>
+        <span>Build <strong>Jan 1</strong></span>
+      </div>
     </div>
     <div id="buildSidebar" class="build-side" hidden></div>
     <div class="hero-side" id="cutSidebar">
@@ -269,7 +275,10 @@
     <summary>Daily Heatmap</summary>
     <div class="heatmap-container" id="progressHeatmapSection">
       <div class="heatmap-header">
-        <h3>📅 Daily Heatmap</h3>
+        <div class="heatmap-heading">
+          <h3>📅 Daily Heatmap</h3>
+          <div class="metric-tabs" id="heatmapYears" role="group" aria-label="Heatmap year"></div>
+        </div>
         <div class="metric-tabs" id="heatmapTabs" role="group" aria-label="Heatmap metric">
           <button class="mtab active" data-hm="calories">Calories</button>
           <button class="mtab" data-hm="protein">Protein</button>
@@ -278,6 +287,7 @@
           <button class="mtab" data-hm="alcohol">Alcohol</button>
         </div>
       </div>
+      <p class="chart-note" id="heatmapScope" hidden></p>
       <div class="heatmap-scroll">
         <div class="heatmap-grid" id="heatmapGrid"></div>
       </div>
@@ -878,12 +888,12 @@
 <div class="custom-tooltip" id="hmTooltip" style="display:none;"></div>
 
 <script defer src="./js/data.js?v=718f98528a24"></script>
-<script defer src="./js/core.js?v=e10de0142ba4"></script>
-<script defer src="./js/weekly-planning.js?v=5c59a4908911"></script>
-<script defer src="./js/weekly-planning-ui.js?v=ee86581a8fb7"></script>
-<script defer src="./js/charts.js?v=d12241384524"></script>
-<script defer src="./js/growth.js?v=1340b3508b12"></script>
-<script defer src="./js/growth-ui.js?v=6a03d05e3e34"></script>
+<script defer src="./js/core.js?v=3e81d009d4fb"></script>
+<script defer src="./js/weekly-planning.js?v=b2ea9f467db4"></script>
+<script defer src="./js/weekly-planning-ui.js?v=c1046381cd02"></script>
+<script defer src="./js/charts.js?v=6dec0a09b3ad"></script>
+<script defer src="./js/growth.js?v=113ecdd6095d"></script>
+<script defer src="./js/growth-ui.js?v=66394fbcdf88"></script>
 <script defer src="./js/accuracy.js?v=658c0da395b5"></script>
-<script defer src="./js/interactions.js?v=7071da8665a1"></script>
+<script defer src="./js/interactions.js?v=f8cf503a8c19"></script>
 </body></html>

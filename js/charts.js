@@ -325,21 +325,28 @@ const rangeHighlightPlugin = {
 };
 
 const HERO_PHASES = {
-  '2026': { label: 'Cut', color: '#4ba3ff' },
-  '2027': { label: 'Maingain / lean bulk', shortLabel: 'Maingain', color: '#ff955e' }
+  cut: { label: 'Cut', color: '#4ba3ff' },
+  maintenance: { label: 'Maintenance', shortLabel: 'Maint.', color: '#bd9bff', boundary: 'Dec 29' },
+  build: { label: 'Maingain / lean bulk', shortLabel: 'Maingain', color: '#ff955e', boundary: 'Jan 1' }
 };
 
-function heroPhaseBands(dates) {
-  return Object.entries(HERO_PHASES).flatMap(([year, phase]) => {
-    const first = dates.findIndex(date => date.startsWith(year + '-'));
-    if (first < 0) return [];
-    const last = dates.findLastIndex(date => date.startsWith(year + '-'));
-    return [{ first, last, year, ...phase }];
-  });
+function heroPhase(date) {
+  return date >= '2026-01-01' && date < '2028-01-01' ? HERO_PHASES[phaseOn(date)] : null;
 }
 
-// Draw below the grid, vacation bands, and weight series. Use the live scale
-// so the boundary stays halfway between Dec 31 and Jan 1 during zoom and pan.
+function heroPhaseBands(dates) {
+  const bands = [];
+  dates.forEach((date, index) => {
+    const phase = heroPhase(date);
+    if (!phase) return;
+    const previous = bands.at(-1);
+    if (previous?.label === phase.label) previous.last = index;
+    else bands.push({ first: index, last: index, year: date.slice(0, 4), ...phase });
+  });
+  return bands;
+}
+
+// Keep boundaries halfway between dates during zoom and pan.
 const heroPhasePlugin = {
   id: 'heroPhases',
   beforeDraw({ ctx, chartArea, scales, data }, _args, { bands }) {
@@ -351,7 +358,8 @@ const heroPhasePlugin = {
     ctx.font = `700 ${right - left < 400 ? 11 : 13}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const { first, last, year, label, shortLabel, color } of bands) {
+    let priorWidth = 0;
+    for (const { first, last, year, label, shortLabel, color, boundary } of bands) {
       const start = first === 0 ? left : Math.max(left, edge(first));
       const end = last === data.labels.length - 1 ? right : Math.min(right, edge(last + 1));
       const width = end - start;
@@ -367,19 +375,19 @@ const heroPhasePlugin = {
       ctx.fill();
       const names = [`${year} · ${label}`];
       if (shortLabel) names.push(`${year} · ${shortLabel}`);
-      names.push(year);
+      names.push(label, shortLabel || label);
       const title = names.find(name => ctx.measureText(name).width + 12 <= width);
       ctx.fillStyle = '#0f172a';
       if (title) ctx.fillText(title, start + width / 2, top - 14);
 
       if (start > left) {
         // Keep the date off narrow headers where it would crowd the phase names.
-        if (start - left >= 150 && width >= 250) {
+        if (boundary && priorWidth >= 150 && width >= 250) {
           ctx.beginPath();
-          ctx.roundRect(start - 24, top - 24, 48, 20, 10);
+          ctx.roundRect(start - 29, top - 24, 58, 20, 10);
           ctx.fill();
           ctx.fillStyle = '#f8fafc';
-          ctx.fillText('Jan 1', start, top - 14);
+          ctx.fillText(boundary, start, top - 14);
         }
         ctx.strokeStyle = light ? '#334155' : '#f8fafc';
         ctx.lineWidth = 1.5;
@@ -390,6 +398,7 @@ const heroPhasePlugin = {
         ctx.lineTo(start, bottom);
         ctx.stroke();
       }
+      priorWidth = width;
     }
     ctx.restore();
   }
@@ -616,7 +625,7 @@ function renderStatCards() {
       const delta = vals[i] - vals[i-1];
       if (Math.abs(delta) < 1) { arrows[i] = '<span class="trend-arrow trend-neutral">→</span>'; continue; }
       const up = delta > 0;
-      if (m.goodDir === 'down' && filtered[ACTIVE_MONTHS[i].key][0].date >= BUILD_START) {
+      if (m.goodDir === 'down' && filtered[ACTIVE_MONTHS[i].key].at(-1).date >= MAINTENANCE_START) {
         arrows[i] = `<span class="trend-arrow trend-neutral">${up ? '▲' : '▼'}</span>`;
         continue;
       }
@@ -742,7 +751,7 @@ function renderHighlights() {
     badges.innerHTML = '<div class="badge">No data in the selected range.</div>';
     return;
   }
-  const building = filteredDays.at(-1).date >= BUILD_START;
+  const usesBands = filteredDays.at(-1).date >= MAINTENANCE_START;
   const score = calorieAdherence(filteredDays);
   const wDays = filteredDays.filter(d => d.weight);
   const change = wDays.length > 1 ? wDays.at(-1).weight - wDays[0].weight : null;
@@ -761,8 +770,8 @@ function renderHighlights() {
   const loCalDay = filteredDays.reduce((a,b) => (a.calories||0) < (b.calories||0) ? a : b);
 
   badges.innerHTML = `
-    <div class="badge ${building ? 'blue' : 'green'}"><strong>${change == null ? 'Need two weigh-ins' : formatSignedWeight(change)}</strong>Weight change (${filteredDays[0].date.slice(5)} → ${filteredDays.at(-1).date.slice(5)})</div>
-    ${building && score.total ? `<div class="badge sky"><strong>${score.count}/${score.total} days</strong>Met daily calorie target for the phase</div>` : ''}
+    <div class="badge ${usesBands ? 'blue' : 'green'}"><strong>${change == null ? 'Need two weigh-ins' : formatSignedWeight(change)}</strong>Weight change (${filteredDays[0].date.slice(5)} → ${filteredDays.at(-1).date.slice(5)})</div>
+    ${usesBands && score.total ? `<div class="badge sky"><strong>${score.count}/${score.total} days</strong>Met daily calorie target for the phase</div>` : ''}
     <div class="badge blue"><strong>${wDays.length ? `${weightLabel(wDays[0].weight)} → ${weightLabel(wDays[wDays.length-1].weight)}` : 'No weigh-ins'}</strong>Body weight range</div>
     <div class="badge sky"><strong>${proGoalDays}/${filteredDays.length} days</strong>Hit 90%-of-body-weight protein floor (${proteinFloorLabel})</div>
     <div class="badge amber"><strong>${hiCalDay.date.slice(5)}</strong>Most calories (${energyLabel(hiCalDay.calories)})</div>
@@ -824,10 +833,10 @@ function renderWeeklyReport() {
     `Latest ${denom} logged day${denom === 1 ? '' : 's'}`;
   document.getElementById('weeklyReportText').textContent = r.text;
   const pills = document.getElementById('weeklyReportPills');
-  const includesBuild = r.lastDays.some(day => day.date >= BUILD_START);
+  const includesBands = r.lastDays.some(day => day.date >= MAINTENANCE_START);
   const score = r.currentSummary?.calorieScore;
   pills.innerHTML = `
-    ${includesBuild
+    ${includesBands
       ? `<span class="rpill ${score.rate >= 70 ? 'good' : 'warn'}">${score.total ? `${score.count}/${score.total} calorie targets` : 'Target pending'}</span>`
       : `<span class="rpill ${r.avgCal <= goals.calories ? 'good' : 'warn'}">${energyLabel(r.avgCal)} avg</span>`}
     <span class="rpill ${r.hiProDays >= 5 ? 'good' : r.hiProDays >= 3 ? 'warn' : 'bad'}">${r.hiProDays}/${denom} protein floor</span>
@@ -868,9 +877,9 @@ function renderWeeklyReport() {
       ].filter(Boolean).join(' · ')
     },
     {
-      label: includesBuild ? 'Intake including drinks' : 'Average Food Intake',
-      value: energyLabel(includesBuild ? current.avgAdjustedCalories : current.avgCalories),
-      sub: includesBuild ? `${score.count}/${score.total} days at their phase target`
+      label: includesBands ? 'Intake including drinks' : 'Average Food Intake',
+      value: energyLabel(includesBands ? current.avgAdjustedCalories : current.avgCalories),
+      sub: includesBands ? `${score.count}/${score.total} days at their phase target`
         : energyBalance
         ? `${vsPrior(calorieDelta)} · ~${energyLabel(Math.abs(energyBalance.totalDeficit))} ${energyBalance.totalDeficit >= 0 ? 'below' : 'above'} maintenance including drinks`
         : vsPrior(calorieDelta)
@@ -905,16 +914,24 @@ function renderWeeklyReport() {
   `;
 }
 
-function renderHeroWeightChart(filteredDays) {
+function renderHeroWeightChart(filteredDays, showScanWindow = false) {
   const weightDays = filteredDays.filter(d => d.weight);
   const chartDates = chartDateKeysFor(weightDays.map(d => d.date));
+  // Show the scheduled window even before the next complete log arrives.
+  // Extend the calendar only. No additional weights or model points are created.
+  const expectedBand = expectedWeightBandSeries(filteredDays, chartDates);
+  if (showScanWindow && chartDates.length && chartDates.at(-1) < BUILD_BASELINE_DATE &&
+      daysBetweenDates(chartDates.at(-1), BUILD_BASELINE_DATE) <= 7) {
+    chartDates.push(...dateKeysBetween(nextDayStr(chartDates.at(-1)), BUILD_BASELINE_DATE));
+  }
+  document.getElementById('phaseTimeline').hidden = !showScanWindow &&
+    !chartDates.some(date => phaseOn(date) === 'maintenance');
   const weightByDate = Object.fromEntries(weightDays.map(d => [d.date, d]));
   const rollingByDate = Object.fromEntries(
     rollingAvg(weightDays.map(d => d.weight), 7).map((v, i) => [weightDays[i].date, v == null ? null : weightValue(v)])
   );
   const weightVals = chartDates.map(date => weightByDate[date] ? weightValue(weightByDate[date].weight) : null);
   const rollingTrend = chartDates.map(date => rollingByDate[date] ?? null);
-  const expectedBand = expectedWeightBandSeries(filteredDays, chartDates);
   const firstWeightTime = weightDays[0] ? new Date(`${weightDays[0].date}T12:00:00`).getTime() : null;
   const pacePoints = weightDays.map((day, index) => ({
     index,
@@ -955,8 +972,8 @@ function renderHeroWeightChart(filteredDays) {
     const date = chartDates[items[0]?.dataIndex];
     if (!date) return '';
     const year = date.slice(0, 4);
-    const phase = HERO_PHASES[year];
-    return `${formatShortDate(date)}, ${year}${phase ? ` · ${phase.label}` : ''}`;
+    const phase = heroPhase(date);
+    return `${formatShortDate(date)}, ${year}${phase ? ` · ${phase.label}` : ''}${date === BUILD_BASELINE_DATE ? ' · DXA' : ''}`;
   };
   allCharts.heroWeightChart.options.plugins.tooltip.callbacks.label = ctx => {
     if (ctx.datasetIndex === 0) return `Weight: ${ctx.parsed.y} ${weightUnit()}`;
@@ -1204,7 +1221,8 @@ function renderForecastStrip(filteredDays, filteredSleep) {
 
   const runwayEl = document.getElementById('yearEndRunway');
   if (runwayEl) {
-    const deadline = goals.deadline;
+    const deadline = localDateISO() >= MAINTENANCE_START && goals.deadline === DEFAULT_BODY_FAT_DEADLINE
+      ? null : goals.deadline;
     const runway = deadline ? yearEndBodyFatRunway(getAnalyticsDays(allDays), WORKING_BODY_FAT_PCT, deadline) : null;
     runwayEl.hidden = !runway;
     runwayEl.classList.remove('achieved', 'on-track', 'narrow', 'adjustment');
@@ -1398,7 +1416,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
       <div class="forecast-card mobile-primary">
         <div class="eyebrow">Latest Snapshot</div>
         <div class="value">${latestDay ? formatShortDate(latestDay.date) : '—'}</div>
-        <div class="sub">${latestDay ? `${energyLabel(latestScore?.intake ?? latestDay.calories)}${latestScore?.build ? ' incl. drinks' : ''}${latestScore ? ` (${buildBalance(latestScore.delta)} vs goal)` : ''} · ${Math.round(latestDay.protein)}g protein` : 'No entries in the active view.'}</div>
+        <div class="sub">${latestDay ? `${energyLabel(latestScore?.intake ?? latestDay.calories)}${latestScore?.includesDrinks ? ' incl. drinks' : ''}${latestScore ? ` (${buildBalance(latestScore.delta)} vs goal)` : ''} · ${Math.round(latestDay.protein)}g protein` : 'No entries in the active view.'}</div>
         <div class="sub">${latestSleep ? `${Math.round(latestSleep.perf)}% sleep · ${latestSleep.hours.toFixed(1)}h` : 'No sleep entry for the latest logged day.'}</div>
         <div class="trust-row trust-inline"><span class="trust-pill logged">Latest logged entries</span></div>
         <div class="mini-metric-grid">
@@ -3616,6 +3634,39 @@ function runScenarioPlanner() {
 // HEATMAP CALENDAR
 // =====================================================================
 let heatmapMetric = 'calories';
+let heatmapYear = null;
+const heatmapMonths = ACTIVE_MONTHS.filter(m => data[m.key].some(d => d.date <= YESTERDAY_ISO));
+
+function renderHeatmapYears({ years, year, outsideRange }) {
+  const controls = document.getElementById('heatmapYears');
+  controls.hidden = !years.length;
+  // Keep the same buttons mounted so keyboard focus survives a year change.
+  if (!controls.childElementCount) {
+    for (const value of years) {
+      const item = document.createElement(years.length > 1 ? 'button' : 'span');
+      item.textContent = value;
+      if (years.length > 1) {
+        item.type = 'button';
+        item.className = 'mtab';
+        item.dataset.year = value;
+        item.setAttribute('aria-controls', 'heatmapGrid');
+        item.addEventListener('click', () => {
+          heatmapYear = value;
+          renderHeatmap();
+        });
+      }
+      controls.appendChild(item);
+    }
+  }
+  for (const button of controls.querySelectorAll('button')) {
+    const active = button.dataset.year === year;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  const scope = document.getElementById('heatmapScope');
+  scope.hidden = !outsideRange;
+  scope.textContent = outsideRange ? `Showing all logged months in ${year}, outside the dashboard date range.` : '';
+}
 
 // Keep a fixed scale so the same quantity has the same shade across date ranges.
 const drinkColors = [
@@ -3650,10 +3701,17 @@ function renderDrinkLegend(legend) {
 
 const BUILD_SHADES = ['#357ad1', '#6bb7ea', '#1fa77c', '#edaa44', '#df6446'];
 
-function buildHeatmapReading(day, metric) {
-  if (!day || day.date < BUILD_START || !['calories', 'weight'].includes(metric)) return null;
-  const plan = buildPlanOn(day.date);
+function phaseHeatmapReading(day, metric, date) {
+  if (date < MAINTENANCE_START || !['calories', 'weight'].includes(metric)) return null;
+  const maintaining = phaseOn(date) === 'maintenance';
+  const label = maintaining ? `Maintenance${date === BUILD_BASELINE_DATE ? ' · DXA' : ''}` : 'Build';
+  if (!day) return maintaining ? { value: null, text: `${label} · No completed log` } : null;
   const calories = metric === 'calories';
+  if (maintaining && !calories) {
+    return { value: day.weight ?? null, color: day.weight ? HERO_PHASES.maintenance.color : null,
+      text: `${label} · ${day.weight ? weightLabel(day.weight) : 'No weigh-in'} · No pace score` };
+  }
+  const plan = buildPlanOn(date);
   const score = calories ? dayCalorieScore(day) : null;
   const value = calories ? score?.delta : buildWeightPace(day.date);
   if (value == null) return { value: null, text: calories ? 'Intake or target unavailable'
@@ -3666,7 +3724,7 @@ function buildHeatmapReading(day, metric) {
   const detail = calories
     ? `${energyLabel(score.intake)} incl. drinks · target ${energyLabel(score.target)} ± ${energyLabel(BUILD_TOLERANCE)}`
     : `${formatSignedWeight(value, 2)}/week · target ${weightValue(low, 2)}–${weightLabel(high, 2)}/week`;
-  return { value, color: BUILD_SHADES[index], text: `Build · ${status} · ${detail}` };
+  return { value, color: BUILD_SHADES[index], text: `${label} · ${status} · ${detail}` };
 }
 
 function renderHeatmap() {
@@ -3675,14 +3733,21 @@ function renderHeatmap() {
   grid.innerHTML = '';
   legend.innerHTML = '';
 
-  const months = ACTIVE_MONTHS.map(m => ({ label: m.label, key: m.key, year: m.year, num: m.num, days: data[m.key] }));
-  const cutDays = getRangeDays().filter(day => day.date < BUILD_START);
-  const heatmapMaintenance = heatmapMetric === 'calories' ? historicalTDEEProfile(
-    cutDays.length ? cutDays : allDays.filter(day => day.date < BUILD_START)).maintenance : null;
+  document.getElementById('hmTooltip').style.display = 'none';
   const { start, end } = getRangeState();
   const rangeStart = allDates[start] || allDates[0] || YESTERDAY_ISO;
   const rangeEnd = allDates[end] || YESTERDAY_ISO;
-  const isCalendarDateInRange = dateStr => dateStr >= rangeStart && dateStr <= rangeEnd;
+  const view = heatmapYearView(heatmapMonths, heatmapYear, rangeStart, rangeEnd);
+  renderHeatmapYears(view);
+  if (!view.year) return;
+  const buildYear = view.year >= BUILD_START.slice(0, 4);
+  const isCalendarDateInRange = dateStr => view.outsideRange || (dateStr >= rangeStart && dateStr <= rangeEnd);
+  const hasMaintenance = view.months.some(m => m.key === monthKey(MAINTENANCE_START));
+  const cutDays = heatmapMetric === 'calories' && !buildYear
+    ? allDays.filter(d => d.date.startsWith(view.year) && d.date < MAINTENANCE_START) : [];
+  const selectedCutDays = cutDays.filter(d => isCalendarDateInRange(d.date));
+  const heatmapMaintenance = cutDays.length
+    ? historicalTDEEProfile(selectedCutDays.length ? selectedCutDays : cutDays).maintenance : null;
   const daysInMonth = (year, monthNum) => new Date(Number(year), parseInt(monthNum, 10), 0).getDate();
 
   // Ranges for color scaling
@@ -3725,10 +3790,10 @@ function renderHeatmap() {
     return heatmapStops[0];
   }
 
-  months.forEach(mo => {
+  view.months.forEach(mo => {
     const row = document.createElement('div');
     row.className = 'heatmap-row';
-    row.innerHTML = `<span class="row-label">${mo.label}</span>`;
+    row.innerHTML = `<span class="row-label">${mo.shortLabel}</span>`;
 
     for (let dayNum = 1; dayNum <= daysInMonth(mo.year, mo.num); dayNum++) {
       const date = `${mo.key}-${String(dayNum).padStart(2, '0')}`;
@@ -3737,7 +3802,7 @@ function renderHeatmap() {
       const inferredVacation = !d && isVacationDate(date);
       const inRange = isCalendarDateInRange(date);
       const drinks = d && heatmapMetric === 'alcohol' ? parseDrinks(d.drinks) : null;
-      const reading = buildHeatmapReading(d, heatmapMetric);
+      const reading = phaseHeatmapReading(d, heatmapMetric, date);
       let val = null;
       if (reading) val = reading.value;
       else if (drinks) val = drinks.count;
@@ -3755,6 +3820,7 @@ function renderHeatmap() {
 
       const cell = document.createElement('div');
       cell.className = 'heatmap-cell'
+        + (reading && phaseOn(date) === 'maintenance' ? ' maintenance-day' : '')
         + (val == null && !drinks ? ' empty' : '')
         + (inRange ? '' : ' out-of-range')
         + (inferredVacation ? ' vacation-gap' : '');
@@ -3804,7 +3870,7 @@ function renderHeatmap() {
       } else if (inferredVacation) {
         cell.addEventListener('mouseenter', (e) => {
           const tt = document.getElementById('hmTooltip');
-          tt.textContent = `${date.slice(5)} — Vacation day (inferred across logging gap)`;
+          tt.textContent = `${date} — Vacation day (inferred across logging gap)`;
           tt.style.display = 'block';
           tt.style.left = e.clientX + 12 + 'px';
           tt.style.top = e.clientY - 30 + 'px';
@@ -3821,23 +3887,22 @@ function renderHeatmap() {
     renderDrinkLegend(legend);
     return;
   }
-  if (['calories','weight'].includes(heatmapMetric) && allDates.at(-1) >= BUILD_START) {
-    const key = color => `<i class="heatmap-legend-cell" style="background:${color}"></i>`;
+  const phaseMetric = ['calories', 'weight'].includes(heatmapMetric);
+  const key = color => `<i class="heatmap-legend-cell" style="background:${color}"></i>`;
+  if (phaseMetric && buildYear) {
     legend.innerHTML = `<div class="phase-keys">
-      ${allDates[0] < BUILD_START ? `<div><strong>Cut</strong> Less favorable ${heatmapStops.map(key).join('')} More favorable</div>` : ''}
       <div><strong>Build</strong> Below ${BUILD_SHADES.slice(0,2).map(key).join('')} ${key(BUILD_SHADES[2])} In range ${BUILD_SHADES.slice(3).map(key).join('')} Above</div>
       <span>${heatmapMetric === 'calories' ? `Build includes drinks and uses ±${energyLabel(BUILD_TOLERANCE)} around each day's target.`
         : 'Build compares two 7-day averages after adjusting for creatine water. Blank days lack enough readings.'}</span></div>`;
     return;
   }
-  legend.innerHTML = `<span>Less favorable</span>`;
-  for (let i = 0; i < heatmapStops.length; i++) {
-    const el = document.createElement('div');
-    el.className = 'heatmap-legend-cell';
-    el.style.background = heatmapStops[i];
-    legend.appendChild(el);
-  }
-  legend.innerHTML += `<span>More favorable</span>`;
+  const maintenanceLegend = phaseMetric && hasMaintenance
+    ? `<div>${key(HERO_PHASES.maintenance.color)} <strong>Maintenance · Dec 29–31</strong> DXA Dec 31</div>
+       <span>${heatmapMetric === 'calories'
+         ? `Outlined days include drinks. Blue is below maintenance, green is within ±${energyLabel(BUILD_TOLERANCE)} and orange or red is above.`
+         : 'Violet shows maintenance weigh-ins without a gain or loss score.'}</span>` : '';
+  legend.innerHTML = `<div class="phase-keys"><div>${phaseMetric ? '<strong>Cut</strong>' : ''}
+    Less favorable ${heatmapStops.map(key).join('')} More favorable</div>${maintenanceLegend}</div>`;
 }
 
 document.querySelectorAll('#heatmapTabs .mtab').forEach(btn => {

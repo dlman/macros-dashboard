@@ -42,8 +42,8 @@ test('Build scores a two-sided inclusive band with drinks while Cut keeps its fo
   assert.ok(run('target > 0'));
   assert.ok(run('score(-100).hit && score(100).hit && score(-101).below && score(101).above'));
   assert.ok(run('overallOnTrack({ ...day, calories: target - 110 })'));
-  assert.ok(run(`dayCalorieScore({ ...day, date: '2026-12-31', calories: goals.calories }).hit`));
-  assert.equal(run(`overallOnTrack({ ...day, date: '2026-12-31', calories: goals.calories })`), false);
+  assert.ok(run(`dayCalorieScore({ ...day, date: '2026-12-28', calories: goals.calories }).hit`));
+  assert.equal(run(`overallOnTrack({ ...day, date: '2026-12-28', calories: goals.calories })`), false);
   assert.equal(run('dayCalorieScore({ ...day, calories: 0 })'), null);
 });
 
@@ -74,9 +74,37 @@ test('an observed maintenance estimate survives later syncs and unsaved dates us
   assert.equal(reload(`buildMaintenanceOn('2027-01-22')`), 2219);
 });
 
-test('mixed rolling adherence excludes missing intake and penalizes under-eating only in Build', () => {
+test('current Overview follows the plan before the sync catches up, historical ranges use log dates', () => {
+  const run = fixture(new Map(), '2026-12-29', '2026-12-27');
+  assert.equal(run(`overviewPhase('2026-12-27')`), 'maintenance');
+  assert.match(run(`recommendationList({}, null, getAnalyticsDays(), [])[0].title`), /Maintenance/);
+  assert.equal(run(`overviewPhase('2026-12-23')`), 'cut');
+  assert.equal(run('getAnalyticsDays().at(-1).date'), '2026-12-27');
+  assert.equal(run(`overviewPhase('2026-12-30','2026-12-30','2026-12-31')`), 'maintenance');
+  assert.equal(run(`overviewPhase('2026-12-31','2026-12-31','2027-01-01')`), 'build');
+  assert.equal(run(`overviewPhase('2026-12-31','2027-01-12','2027-01-13')`), 'maintenance');
+  const january = fixture(new Map(), '2027-01-01', '2026-12-31');
+  assert.match(january(`recommendationList({}, null, getAnalyticsDays(), [])[0].title`), /Build/);
+});
+
+test('Dec 29–31 use maintenance with drinks and never inherit a saved Build surplus', () => {
   const run = fixture();
-  run(`const mixed = [{date:'2026-12-31',calories:1700},{date:BUILD_START,calories:1700},
+  run(`buildState = withBuildPlan(buildState, BUILD_PLANS.lean_bulk, '2026-12-29');
+    const score = (date, delta) => dayCalorieScore({date, drinks:'1 whiskey', calories:buildMaintenanceOn(date) - 110 + delta});`);
+  assert.equal(run(`phaseCalorieBand('2026-12-28')`), null);
+  for (const date of ['2026-12-29', '2026-12-30', '2026-12-31']) {
+    assert.equal(run(`score('${date}', 0).phase`), 'maintenance');
+    assert.equal(run(`score('${date}', 0).delta`), 0);
+    assert.ok(run(`score('${date}', -100).hit && score('${date}', 100).hit`));
+    assert.ok(run(`score('${date}', -101).below && score('${date}', 101).above`));
+  }
+  assert.equal(run(`score('2027-01-01', 0).delta`), -100);
+  assert.equal(run(`buildWeeklyBlocks(getAnalyticsDays(), '2027-01-03').at(-1).days.length`), 3);
+});
+
+test('mixed rolling adherence excludes missing intake and respects the Cut cap', () => {
+  const run = fixture();
+  run(`const mixed = [{date:'2026-12-28',calories:1700},{date:BUILD_START,calories:1700},
     {date:'2027-01-02',calories:null},{date:'2027-01-03',calories:buildTargetOn('2027-01-03')}];`);
   assert.equal(run('rollingAdherence(mixed, 4).calHit[0]'), 67);
   assert.equal(run('summarizeRange(mixed, []).calorieScore.total'), 3);
@@ -96,16 +124,24 @@ test('weight pace needs two Build weeks and at least four measurements in each',
 });
 
 test('a New Year week budgets planned and already logged alcohol once and preserves manual entries', () => {
+  const run = fixture(new Map(), '2027-01-01', '2026-12-31');
+  run(`buildMaintenanceOn = () => 2400;
+    buildState = withBuildPlan(buildState, BUILD_PLANS.lean_bulk, '2026-12-30');`);
   const plan = planWeek({
     today: '2027-01-01', foodGoal: 2100, maintenance: { mean: 2400 }, baselineSteps: 7000,
-    days: [{ date: '2026-12-31', calories: 2100, drinkCalories: 150 },
+    days: [{ date: '2026-12-28', calories: 2100, drinkCalories: 150 },
+      { date: '2026-12-31', calories: 2250, drinkCalories: 150 },
       { date: '2027-01-01', calories: 1200, drinkCalories: 110 }],
     drafts: { '2027-01-01': { drinkCount: 2, drinkRate: 150 },
       '2027-01-02': { food: 2450, drinkCount: 2 }, '2027-01-03': { food: 2150 } },
-    targetForDate: date => date < '2027-01-01' ? null : { target: 2500, tolerance: 100 }
+    targetForDate: run('phaseCalorieBand')
   });
-  const [cut, today, saturday, sunday] = plan.rows.slice(-4);
-  assert.ok(cut.onTarget && !cut.build);
+  const [cut, , , scan, today, saturday, sunday] = plan.rows;
+  assert.ok(cut.onTarget && !cut.band);
+  assert.equal(scan.band.phase, 'maintenance');
+  assert.equal(scan.deviation, 0);
+  assert.ok(scan.onTarget);
+  assert.equal(today.band.phase, 'build');
   assert.equal(today.food, 2090);
   assert.equal(today.intake, 2500);
   assert.equal(today.deficit, -100);

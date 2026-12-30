@@ -36,8 +36,8 @@ function currentPlanningModel() {
   const timeline = window.dashboardData?.bayesian?.tdeeTimeline || [];
   const recent = [...timeline].reverse().find(point => point.date <= cutoff && Number.isFinite(point.mean));
   const fallback = workingTDEEProfile(completed);
-  const buildWeek = WeeklyPlanning.shift(WeeklyPlanning.weekStart(planningToday()), 6) >= BUILD_START;
-  const posterior = buildWeek ? fallback.posterior : recent || fallback.posterior;
+  const usesWorkingTDEE = WeeklyPlanning.shift(WeeklyPlanning.weekStart(planningToday()), 6) >= MAINTENANCE_START;
+  const posterior = usesWorkingTDEE ? fallback.posterior : recent || fallback.posterior;
   const baseline = posterior?.avgSteps ?? recent?.avgSteps;
   return {
     mean: posterior?.mean ?? fallback.maintenance,
@@ -45,7 +45,7 @@ function currentPlanningModel() {
     high: posterior?.ci68High ?? fallback.rangeHigh,
     baselineSteps: Number.isFinite(baseline) ? baseline : null,
     date: posterior?.date || completed.at(-1)?.date || null,
-    label: !buildWeek && recent ? `Recent ${recent.windowDays || 35}-day TDEE` : 'Working TDEE'
+    label: !usesWorkingTDEE && recent ? `Recent ${recent.windowDays || 35}-day TDEE` : 'Working TDEE'
   };
 }
 
@@ -57,7 +57,7 @@ function currentWeekPlan() {
     model,
     ...WeeklyPlanning.planWeek({
       today, days: planningDays(WeeklyPlanning.shift(start, 6)), drafts: weekPlanState[start] || {}, foodGoal: goals.calories,
-      targetForDate: date => date < BUILD_START ? null : { target: buildTargetOn(date), tolerance: BUILD_TOLERANCE },
+      targetForDate: phaseCalorieBand,
       maintenance: model, baselineSteps: model.baselineSteps, kcalPerStep: KCAL_PER_STEP
     })
   };
@@ -95,8 +95,8 @@ function renderWeekPlanRows(plan) {
           </select></label></div>`;
     return `<div class="week-day ${row.logged ? 'is-logged' : ''} ${row.isToday ? 'is-today' : ''}" data-week-day="${row.date}">
       <div class="week-date"><strong>${weekday} <span>${row.date.slice(5).replace('-', '/')}</span></strong>
-        <small>${status} · ${row.build ? 'Build' : 'Cut'}${row.excluded ? ' · Vacation / break' : ''}</small>
-        ${row.build ? `<small>${row.build.target == null ? 'Target pending' : `${energyLabel(row.build.target)} incl. drinks`}</small>` : ''}
+        <small>${status} · ${PHASE_LABELS[phaseOn(row.date)]}${row.date === BUILD_BASELINE_DATE ? ' · DXA' : ''}${row.excluded ? ' · Vacation / break' : ''}</small>
+        ${row.band ? `<small>${row.band.target == null ? 'Target pending' : `${energyLabel(row.band.target)} incl. drinks`}</small>` : ''}
         ${row.isToday && (row.foodSoFar || row.drinksSoFar) ? `<small>Logged so far: ${energyLabel(row.foodSoFar)} food + ${energyLabel(row.drinksSoFar)} alcohol</small>` : ''}
       </div>
       ${row.logged ? `<div class="week-record"><span>Food</span><strong>${energyLabel(row.food)}</strong></div>` : planInput(row.date, 'food', row.food, `Food (${energyUnit()}, full day)`, { min: energyValue(row.foodSoFar) })}
@@ -111,19 +111,20 @@ function updateWeekPlanResults(plan = currentWeekPlan()) {
   const result = document.getElementById('weekPlanResult');
   if (!result) return;
   const range = plan.uncertainty;
-  const building = plan.rows.some(r => r.build);
+  const usesBands = plan.rows.some(r => r.band);
   const scored = plan.rows.filter(r => r.onTarget != null);
   const hits = scored.filter(r => r.onTarget).length;
   result.innerHTML = `<div class="week-result-main"><span>Projected week total</span>
-      <strong class="${building ? '' : planBalanceClass(plan.totalDeficit)}">${planBalanceText(plan.totalDeficit)}</strong>
-      <small>${building ? `${hits}/${scored.length} scored days at their phase target · includes plans` : plan.complete ? `${planBalanceText(plan.totalDeficit / 7)} per day on average` : 'Add the missing estimates to complete this week.'}</small></div>
+      <strong class="${usesBands ? '' : planBalanceClass(plan.totalDeficit)}">${planBalanceText(plan.totalDeficit)}</strong>
+      <small>${usesBands ? `${hits}/${scored.length} scored days at their phase target · includes plans` : plan.complete ? `${planBalanceText(plan.totalDeficit / 7)} per day on average` : 'Add the missing estimates to complete this week.'}</small></div>
     <div class="week-result-detail"><span>Completed logs · ${plan.loggedDays} days</span><strong>${planBalanceText(plan.loggedDeficit)}</strong></div>
     <div class="week-result-detail"><span>Today through Sunday</span><strong>${planBalanceText(plan.remainingDeficit)}</strong></div>
     <div class="week-result-detail"><span>Food + alcohol · full week</span><strong>${plan.complete ? `${energyLabel(plan.totalFood)} + ${energyLabel(plan.totalAlcohol)}` : 'Awaiting complete plan'}</strong></div>`;
   document.getElementById('weekPlanRange').textContent = `${formatShortDate(plan.start)} – ${formatShortDate(plan.end)} · This calendar week`;
   document.getElementById('weekPlanModel').textContent = `${plan.model.label}: ~${energyLabel(plan.model.mean)}/day${plan.model.date ? ` · through ${formatShortDate(plan.model.date)}` : ''} · ${plan.model.baselineSteps === null ? 'Step baseline unavailable' : `${plan.model.baselineSteps.toLocaleString()} baseline steps/day`}`;
   const notes = [
-    building ? `Build days aim for ±${energyLabel(BUILD_TOLERANCE)} of the daily total. Suggested food adjusts for drinks until you edit it. Steps change estimated burn only.` : '',
+    plan.rows.some(r => r.band?.phase === 'maintenance') ? 'Dec 29–31 use estimated maintenance. The Build offset starts Jan 1.' : '',
+    usesBands ? `Maintenance and Build targets include drinks within ±${energyLabel(BUILD_TOLERANCE)}. Suggested food adjusts for drinks until you edit it. Steps change estimated burn only.` : '',
     `${plan.assumedStepDays} day${plan.assumedStepDays === 1 ? '' : 's'} use baseline steps. Walking adjustment: ~${energyLabel(KCAL_PER_STEP * 1000)} per 1,000 steps above/below baseline.`,
     'Food entries are full-day totals; today includes logged alcohol plus planned additional drinks.',
     'Drink calories are rough estimates; serving size and mixers can change the total.',
@@ -137,16 +138,16 @@ function updateWeekPlanResults(plan = currentWeekPlan()) {
     const cell = document.querySelector(`[data-plan-net="${row.date}"]`);
     if (!cell) return;
     const signal = row.onTarget == null ? 'plan-muted' : row.onTarget ? 'plan-positive' : 'plan-negative';
-    cell.className = `week-daily-net ${row.build ? signal : planBalanceClass(row.deficit)}`;
+    cell.className = `week-daily-net ${row.band ? signal : planBalanceClass(row.deficit)}`;
     const status = row.deviation == null ? 'Unscored' : row.onTarget ? 'In range' : row.deviation < 0 ? 'Below range' : 'Above range';
-    cell.textContent = row.errors.length ? row.errors.join(' · ') : row.build ? status : planBalanceText(row.deficit);
-    if (row.build && (row.onTarget != null || !row.errors.length)) {
+    cell.textContent = row.errors.length ? row.errors.join(' · ') : row.band ? status : planBalanceText(row.deficit);
+    if (row.band && (row.onTarget != null || !row.errors.length)) {
       const note = document.createElement('small');
       note.textContent = row.errors.length ? status : planBalanceText(row.deficit);
       cell.appendChild(note);
     }
     const dayRoot = cell.closest('.week-day');
-    if (row.build && row.autoFood) dayRoot.querySelector('[data-plan-field="food"]').value = energyValue(row.food) ?? '';
+    if (row.band && row.autoFood) dayRoot.querySelector('[data-plan-field="food"]').value = energyValue(row.food) ?? '';
     dayRoot.classList.toggle('has-error', row.errors.length > 0);
     dayRoot.querySelectorAll('input').forEach(input => input.setAttribute('aria-invalid', String(row.errors.length > 0)));
   });
@@ -202,7 +203,7 @@ function renderSuccessfulWeeks() {
   const root = document.getElementById('successfulWeeksContent');
   if (!root) return;
   const expanded = new Set([...root.querySelectorAll('.successful-week[open]')].map(row => row.dataset.week));
-  const endDate = analyticsCutoffDate() < BUILD_START ? analyticsCutoffDate() : prevDay(BUILD_START);
+  const endDate = analyticsCutoffDate() < MAINTENANCE_START ? analyticsCutoffDate() : prevDay(MAINTENANCE_START);
   const result = WeeklyPlanning.successfulWeeks({ endDate, days: planningDays(endDate), lookbackWeeks: successfulWeeksLookback });
   const recent = result.recent;
   const range = week => `${formatShortDate(week.start)} - ${formatShortDate(week.end)}`;

@@ -36,8 +36,22 @@ const TICK = () => ({ color: getComputedStyle(document.documentElement).getPrope
 // Goals (editable via settings)
 const DEFAULT_BODY_FAT_DEADLINE = '2026-12-30';
 const WORKING_BODY_FAT_PCT = 15.8;
+const MAINTENANCE_START = '2026-12-29';
 const BUILD_START = '2027-01-01';
 const BUILD_TOLERANCE = 100;
+const PHASE_LABELS = { cut: 'Cut', maintenance: 'Maintenance', build: 'Build' };
+
+function phaseOn(date) {
+  if (date >= BUILD_START) return 'build';
+  return date >= MAINTENANCE_START ? 'maintenance' : 'cut';
+}
+
+// The current plan changes on the calendar even when the latest sync is behind.
+// Historical selections and all scores still use the actual dates of the logs.
+function overviewPhase(end, latest = getAnalyticsDays().at(-1)?.date, today = localDateISO()) {
+  return phaseOn(end === latest ? today : end);
+}
+
 let goals = { deadline: DEFAULT_BODY_FAT_DEADLINE, calories: 2100, protein: null, carbs: 150, fat: 80, sleep: 7, sleepPerf: 70, bedtime: '12:30 AM' };
 const STORAGE_KEY = 'macros_dashboard_v4_state';
 const DEFAULT_RECOVERY_WEIGHTS = { sleep: 0.45, efficiency: 0.25, resp: 0.10, drink: 0.20 };
@@ -449,6 +463,17 @@ function calorieMonthView(months, mode = 'latest', chosen = []) {
   return { available, visible, mode, canCompare };
 }
 
+// The calendar can browse outside the dashboard range without moving its sliders.
+function heatmapYearView(months, selected, start, end) {
+  const years = [...new Set(months.map(m => m.year))];
+  const endYear = end.slice(0, 4);
+  const year = years.includes(selected) ? selected : years.includes(endYear) ? endYear : years.at(-1);
+  return {
+    years, year, months: months.filter(m => m.year === year),
+    outsideRange: year < start.slice(0, 4) || year > endYear
+  };
+}
+
 function calendarActivityMonthBuckets() {
   return monthBuckets(getAnalyticsDays(allDays));
 }
@@ -728,7 +753,7 @@ function monthlyProgression(filtered) {
     const wDays = d.filter(dd => dd.weight);
     const wChange = wDays.length >= 2 ? wDays[wDays.length - 1].weight - wDays[0].weight : null;
     const calCon = consistencyScore(d, 'calories');
-    const buildScore = d[0].date >= BUILD_START ? calorieAdherence(d) : null;
+    const buildScore = d.at(-1).date >= MAINTENANCE_START ? calorieAdherence(d) : null;
     return { label: m.label, avgCal, avgPro, liftRate, proteinHit, drinkNights, wChange, calCon, days: d.length, buildScore };
   }).filter(Boolean);
   if (summaries.length < 2) return null;
@@ -2358,8 +2383,8 @@ function generateWeeklyReport() {
   const hiProDays = lastDays.filter(hitProteinFloor).length;
   const proteinFloorLabel = proteinGoalRangeLabel(lastDays);
   const score = currentSummary.calorieScore;
-  const targets = lastDays.at(-1).date >= BUILD_START && score.total
-    ? ` You hit ${score.count}/${score.total} daily calorie targets. Build days include drinks.` : '';
+  const targets = lastDays.at(-1).date >= MAINTENANCE_START && score.total
+    ? ` You hit ${score.count}/${score.total} daily calorie targets. Maintenance and Build days include drinks.` : '';
   const text = `${rangeStr} · Food averaged ${energyLabel(avgCal)}/day (${comparison}).${targets} You met your protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount} time${liftCount === 1 ? '' : 's'} and drank on ${drinkCount} night${drinkCount === 1 ? '' : 's'}. ${sleepText}`;
 
   return {
@@ -2697,14 +2722,15 @@ function latestWeighInDelta(days) {
 // Score on the date of the log. The Overview preview never changes a phase.
 function dayCalorieScore(day) {
   if (!day || !Number.isFinite(day.calories) || day.calories <= 0) return null;
-  const build = day.date >= BUILD_START;
-  const target = build ? buildTargetOn(day.date) : goals.calories;
+  const phase = phaseOn(day.date);
+  const includesDrinks = phase !== 'cut';
+  const target = includesDrinks ? phaseCalorieBand(day.date).target : goals.calories;
   if (!Number.isFinite(target)) return null;
-  const intake = build ? effectiveCalories(day) : day.calories;
+  const intake = includesDrinks ? effectiveCalories(day) : day.calories;
   const delta = intake - target;
-  const above = delta > (build ? BUILD_TOLERANCE : 0);
-  const below = build && delta < -BUILD_TOLERANCE;
-  return { build, target, intake, delta, above, below, hit: !above && !below };
+  const above = delta > (includesDrinks ? BUILD_TOLERANCE : 0);
+  const below = includesDrinks && delta < -BUILD_TOLERANCE;
+  return { phase, includesDrinks, target, intake, delta, above, below, hit: !above && !below };
 }
 
 function calorieAdherence(days) {
@@ -2715,7 +2741,7 @@ function calorieAdherence(days) {
 
 function overallOnTrack(day) {
   const score = dayCalorieScore(day);
-  return !!score?.hit && hitProteinFloor(day) && (score.build || !day.drinks);
+  return !!score?.hit && hitProteinFloor(day) && (score.includesDrinks || !day.drinks);
 }
 
 function compareDelta(current, previous, betterDirection = 'up', formatter = v => v.toString(), suffix = '') {
@@ -4696,7 +4722,11 @@ function getWeekdayPatternText(sleep) {
 
 function recommendationList(current, previous, days, sleep) {
   const recs = [];
-  if (days.at(-1)?.date >= BUILD_START) {
+  const phase = overviewPhase(days.at(-1)?.date);
+  if (phase === 'maintenance') {
+    return [{ title: 'Maintenance through Dec 31', text: 'The cut ended Dec 29. The Dec 31 DXA is the planned baseline for the January Build phase.' }];
+  }
+  if (phase === 'build') {
     const scores = days.filter(d => d.date >= BUILD_START).map(dayCalorieScore).filter(Boolean);
     const count = key => scores.filter(s => s[key]).length;
     return [{ title: 'Build calorie targets', text: scores.length

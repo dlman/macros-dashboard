@@ -44,6 +44,36 @@ test('month identity includes the year', () => {
   );
 });
 
+function calendar(year, start, end, keys = ['2026-01', '2026-12', '2027-01', '2027-03']) {
+  return JSON.parse(run(`JSON.stringify(heatmapYearView(${JSON.stringify(keys)}.map(monthMetaForKey),
+    ${JSON.stringify(year)}, '${start}', '${end}'))`));
+}
+
+test('the heatmap defaults to the range end year and only renders that year’s logged months', () => {
+  const view = calendar(null, '2026-01-01', '2027-03-10');
+  assert.deepEqual(view.years, ['2026', '2027']);
+  assert.equal(view.year, '2027');
+  assert.deepEqual(view.months.map(m => m.key), ['2027-01', '2027-03']);
+  assert.equal(calendar(null, '2026-03-01', '2026-12-31').year, '2026');
+});
+
+test('the heatmap year switch preserves the range and detects browsing outside it', () => {
+  const past = calendar('2026', '2027-03-01', '2027-03-11');
+  assert.deepEqual(past.months.map(m => m.key), ['2026-01', '2026-12']);
+  assert.equal(past.outsideRange, true);
+  assert.equal(calendar('2026', '2026-12-20', '2027-01-12').outsideRange, false);
+  assert.equal(calendar('2027', '2026-12-01', '2026-12-31').outsideRange, true);
+});
+
+test('heatmap handles one year, an unavailable year, empty logs and later years', () => {
+  assert.deepEqual(calendar(null, '2026-01-01', '2026-12-30', ['2026-12']).years, ['2026']);
+  assert.equal(calendar('2025', '2026-01-01', '2027-02-01').year, '2027');
+  assert.deepEqual(calendar(null, '2026-01-01', '2026-01-01', []).months, []);
+  const later = calendar(null, '2026-01-01', '2028-02-29', ['2026-12','2027-12','2028-02']);
+  assert.deepEqual(later.years, ['2026', '2027', '2028']);
+  assert.equal(later.months[0].key, '2028-02');
+});
+
 test('calorie views use the latest populated month and compare across January', () => {
   const view = (mode, chosen = []) => JSON.parse(run(`JSON.stringify(calorieMonthView(
     {'2027-02': [], '2026-01': [1], '2027-01': [2], '2026-12': [3]},

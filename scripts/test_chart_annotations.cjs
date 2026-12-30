@@ -33,7 +33,9 @@ test('chart factories run once and only for visible sections of the requested ta
   assert.deepEqual(mounted, ['summary', 'daily', 'more']);
 });
 
+const core = fs.readFileSync(path.join(__dirname, '../js/core.js'), 'utf8');
 const { rangeHighlightPlugin: rangeHighlight, heroPhaseBands, heroPhasePlugin } = vm.runInNewContext(
+  core.slice(core.indexOf('const MAINTENANCE_START'), core.indexOf('let goals =')) +
   source.slice(0, source.indexOf('const macroTimelineDateKeys')) +
     '\n;({ rangeHighlightPlugin, heroPhaseBands, heroPhasePlugin })',
   { Chart: { register() {} }, resolvedTheme: () => 'dark' }
@@ -66,29 +68,37 @@ function drawPhases(dates, getPixelForValue, width = 300) {
 }
 
 const yearEnd = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'];
-test('hero phases meet halfway between Dec 31 and Jan 1', () => {
+test('maintenance covers the DXA day and ends halfway between Dec 31 and Jan 1', () => {
   const { fills, titles, dividers } = drawPhases(yearEnd, i => 20 + i * 200, 600);
-  assert.deepEqual(fills, [['#4ba3ff', 20, 300], ['#ff955e', 320, 300]]);
+  assert.deepEqual(fills, [['#bd9bff', 20, 300], ['#ff955e', 320, 300]]);
   assert.deepEqual(titles, [
-    ['2026 · Cut', 170], ['2027 · Maingain / lean bulk', 470], ['Jan 1', 320]
+    ['2026 · Maintenance', 170], ['2027 · Maingain / lean bulk', 470], ['Jan 1', 320]
   ]);
   assert.deepEqual(dividers, [320]);
 });
 
+test('the chart changes from Cut to Maintenance on Dec 29, then Build on Jan 1', () => {
+  const view = drawPhases(['2026-12-27','2026-12-28','2026-12-29', ...yearEnd], i => 20 + i * 200, 1200);
+  assert.deepEqual(view.fills, [['#4ba3ff',20,300],['#bd9bff',320,600],['#ff955e',920,300]]);
+  assert.deepEqual(view.dividers, [320,920]);
+  assert.ok(view.titles.some(([text, x]) => text === 'Dec 29' && x === 320));
+  assert.ok(view.titles.some(([text, x]) => text === 'Jan 1' && x === 920));
+});
+
 test('narrow phase headers shorten or omit text without moving the boundary', () => {
   const mobile = drawPhases(yearEnd, i => 20 + i * 70, 210);
-  assert.deepEqual(mobile.titles, [['2026 · Cut', 72.5], ['2027 · Maingain', 177.5]]);
+  assert.deepEqual(mobile.titles, [['2026 · Maint.', 72.5], ['2027 · Maingain', 177.5]]);
   const sliver = drawPhases(yearEnd, i => 20 + i * 196);
-  assert.deepEqual(sliver.titles, [['2026 · Cut', 167]]);
+  assert.deepEqual(sliver.titles, [['2026 · Maintenance', 167]]);
   assert.deepEqual(sliver.dividers, [314]);
 });
 
 test('hero shading clips to the visible dates after zooming and panning', () => {
-  const cut = drawPhases(yearEnd, i => 20 + i * 300);
+  const maintenance = drawPhases(yearEnd, i => 20 + i * 300);
   const bulk = drawPhases(yearEnd, i => 20 + (i - 2) * 300);
-  assert.deepEqual(cut.fills, [['#4ba3ff', 20, 300]]);
+  assert.deepEqual(maintenance.fills, [['#bd9bff', 20, 300]]);
   assert.deepEqual(bulk.fills, [['#ff955e', 20, 300]]);
-  assert.deepEqual([...cut.dividers, ...bulk.dividers], []);
+  assert.deepEqual([...maintenance.dividers, ...bulk.dividers], []);
 });
 
 test('hero shading handles a single day and leaves unconfigured years blank', () => {

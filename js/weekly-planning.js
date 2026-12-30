@@ -32,10 +32,10 @@
       const alcoholKnown = logged || !past || finite(draft.drinkCount);
       const alcohol = logged ? (day.drinkCalories || 0)
         : alcoholKnown && finite(drinkCount) ? drinksSoFar + drinkCount * drinkRate : null;
-      // Build budgets include drinks. Only adjust the suggested food amount,
+      // Maintenance and Build budgets include drinks. Only adjust the suggested food amount,
       // never a logged, manually entered or already consumed amount.
-      const build = targetForDate(date);
-      const budget = build ? (finite(build.target) ? build.target - (alcohol ?? 0) : null) : foodGoal;
+      const band = targetForDate(date);
+      const budget = band ? (finite(band.target) ? band.target - (alcohol ?? 0) : null) : foodGoal;
       const autoFood = !past && draft.food === undefined;
       const food = logged ? day.calories : autoFood ? (finite(budget) ? Math.max(budget, foodSoFar) : null) : draft.food ?? null;
       const recordedSteps = past && finite(day?.steps) ? day.steps : null;
@@ -51,11 +51,11 @@
       const intake = !errors.length ? food + alcohol : null;
       if (!finite(steps) || steps < stepSoFar || steps < 0 || steps > 100000) errors.push('Enter valid full-day steps');
       const burn = !errors.length && modelReady && finite(activitySteps) ? maintenance.mean + (activitySteps - baselineSteps) * kcalPerStep : null;
-      const deviation = !build || !finite(build.target) || intake == null ? null : intake - build.target;
-      const onTarget = build ? (deviation == null ? null : Math.abs(deviation) <= build.tolerance)
+      const deviation = !band || !finite(band.target) || intake == null ? null : intake - band.target;
+      const onTarget = band ? (deviation == null ? null : Math.abs(deviation) <= band.tolerance)
         : (intake == null ? null : food <= foodGoal);
       return {
-        build, autoFood, onTarget, deviation,
+        band, autoFood, onTarget, deviation,
         date, past, logged, isToday, excluded: !!day?.excluded, food, alcohol, drinkCount, drinkRate,
         foodSoFar, drinksSoFar, steps, activitySteps, stepInput, recordedSteps, stepsAssumed, errors, intake, burn,
         deficit: intake !== null && burn !== null ? burn - intake : null
