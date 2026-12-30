@@ -36,14 +36,12 @@ const TICK = () => ({ color: getComputedStyle(document.documentElement).getPrope
 // Goals (editable via settings)
 const DEFAULT_BODY_FAT_DEADLINE = '2026-12-30';
 const WORKING_BODY_FAT_PCT = 15.8;
-const MAINTENANCE_START = '2026-12-29';
-const BUILD_START = '2027-01-01';
+const BUILD_START = '2026-12-29';
 const BUILD_TOLERANCE = 100;
-const PHASE_LABELS = { cut: 'Cut', maintenance: 'Maintenance', build: 'Build' };
+const PHASE_LABELS = { cut: 'Cut', build: 'Build' };
 
 function phaseOn(date) {
-  if (date >= BUILD_START) return 'build';
-  return date >= MAINTENANCE_START ? 'maintenance' : 'cut';
+  return date >= BUILD_START ? 'build' : 'cut';
 }
 
 // The current plan changes on the calendar even when the latest sync is behind.
@@ -753,7 +751,7 @@ function monthlyProgression(filtered) {
     const wDays = d.filter(dd => dd.weight);
     const wChange = wDays.length >= 2 ? wDays[wDays.length - 1].weight - wDays[0].weight : null;
     const calCon = consistencyScore(d, 'calories');
-    const buildScore = d.at(-1).date >= MAINTENANCE_START ? calorieAdherence(d) : null;
+    const buildScore = d.at(-1).date >= BUILD_START ? calorieAdherence(d) : null;
     return { label: m.label, avgCal, avgPro, liftRate, proteinHit, drinkNights, wChange, calCon, days: d.length, buildScore };
   }).filter(Boolean);
   if (summaries.length < 2) return null;
@@ -2383,8 +2381,8 @@ function generateWeeklyReport() {
   const hiProDays = lastDays.filter(hitProteinFloor).length;
   const proteinFloorLabel = proteinGoalRangeLabel(lastDays);
   const score = currentSummary.calorieScore;
-  const targets = lastDays.at(-1).date >= MAINTENANCE_START && score.total
-    ? ` You hit ${score.count}/${score.total} daily calorie targets. Maintenance and Build days include drinks.` : '';
+  const targets = lastDays.at(-1).date >= BUILD_START && score.total
+    ? ` You hit ${score.count}/${score.total} daily calorie targets. Build days include drinks.` : '';
   const text = `${rangeStr} · Food averaged ${energyLabel(avgCal)}/day (${comparison}).${targets} You met your protein floor (${proteinFloorLabel}) on ${hiProDays}/${lastDays.length} days, lifted ${liftCount} time${liftCount === 1 ? '' : 's'} and drank on ${drinkCount} night${drinkCount === 1 ? '' : 's'}. ${sleepText}`;
 
   return {
@@ -4723,9 +4721,6 @@ function getWeekdayPatternText(sleep) {
 function recommendationList(current, previous, days, sleep) {
   const recs = [];
   const phase = overviewPhase(days.at(-1)?.date);
-  if (phase === 'maintenance') {
-    return [{ title: 'Maintenance through Dec 31', text: 'The cut ended Dec 29. The Dec 31 DXA is the planned baseline for the January Build phase.' }];
-  }
   if (phase === 'build') {
     const scores = days.filter(d => d.date >= BUILD_START).map(dayCalorieScore).filter(Boolean);
     const count = key => scores.filter(s => s[key]).length;

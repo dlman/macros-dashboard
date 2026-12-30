@@ -32,7 +32,7 @@
       const alcoholKnown = logged || !past || finite(draft.drinkCount);
       const alcohol = logged ? (day.drinkCalories || 0)
         : alcoholKnown && finite(drinkCount) ? drinksSoFar + drinkCount * drinkRate : null;
-      // Maintenance and Build budgets include drinks. Only adjust the suggested food amount,
+      // Build budgets include drinks. Only adjust the suggested food amount,
       // never a logged, manually entered or already consumed amount.
       const band = targetForDate(date);
       const budget = band ? (finite(band.target) ? band.target - (alcohol ?? 0) : null) : foodGoal;

@@ -456,9 +456,8 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
 .heatmap-cell:hover { transform: scale(1.3); z-index: 2; box-shadow: 0 0 8px rgba(0,0,0,0.4); }
 .heatmap-cell.out-of-range { opacity: 0.22; filter: grayscale(0.25); }
 .heatmap-cell.empty { background: var(--bg-input); opacity: 0.3; cursor: default; }
+.heatmap-cell.bulk-opening.empty { outline: 2px dashed #ff955e; outline-offset: -2px; opacity: .65; cursor: help; }
 .heatmap-cell.empty:hover { transform: none; box-shadow: none; }
-.heatmap-cell.maintenance-day { outline: 2px solid #bd9bff; outline-offset: -2px; }
-.heatmap-cell.maintenance-day.empty { outline-style: dashed; opacity: .65; cursor: help; }
 .heatmap-cell.vacation-gap {
   background:
     repeating-linear-gradient(
@@ -1307,14 +1306,11 @@ header { padding: 24px 40px 16px; border-bottom: 1px solid var(--border-section)
 }
 .build-switch button[aria-pressed=true] { background: var(--bg-toggle-active); color: var(--text-primary); }
 .build-switch button[data-overview=build][aria-pressed=true] { background: #ff955e; color: #151c2f; }
-.build-switch button[data-overview=maintenance][aria-pressed=true] { background: #bd9bff; color: #151c2f; }
-.build-side .maintenance-card { border-color: color-mix(in srgb, #bd9bff 60%, var(--border-card)); }
-.maintenance-card .build-tag { background: #bd9bff; color: #151c2f; }
 .phase-timeline { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 0 5px; color: var(--text-muted); font-size: 12px; }
 .phase-timeline span { display: flex; align-items: center; gap: 5px; }
 .phase-timeline span::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: #4ba3ff; }
-.phase-timeline span:nth-child(2)::before { background: #bd9bff; }
-.phase-timeline span:nth-child(3)::before { background: #ff955e; }
+.phase-timeline span:nth-child(2)::before { background: #ff955e; }
+.phase-timeline span:nth-child(3)::before { background: #bd9bff; }
 .phase-timeline strong { color: var(--text-primary); }
 .build-head { justify-content: space-between; gap: 7px; }
 .build-tools, .build-columns, .build-pair, .build-four, .build-fields, .build-side, #buildOverview {

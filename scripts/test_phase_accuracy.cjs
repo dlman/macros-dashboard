@@ -57,7 +57,7 @@ test('Build plan changes preserve earlier scores, including upgrades from an und
   const reload = fixture(store);
   assert.equal(reload(`buildPlanOn('2027-01-08').offset`), 45);
   assert.equal(reload(`buildPlanOn('2027-01-09').offset`), 100);
-  assert.equal(reload(`withBuildPlan(buildState, BUILD_PLANS.maingain, '2026-12-30').plans[0].date`), '2027-01-01');
+  assert.equal(reload(`withBuildPlan(buildState, BUILD_PLANS.maingain, '2026-12-30').plans[0].date`), '2026-12-29');
 });
 
 test('an observed maintenance estimate survives later syncs and unsaved dates use earlier logs only', () => {
@@ -74,32 +74,46 @@ test('an observed maintenance estimate survives later syncs and unsaved dates us
   assert.equal(reload(`buildMaintenanceOn('2027-01-22')`), 2219);
 });
 
-test('current Overview follows the plan before the sync catches up, historical ranges use log dates', () => {
-  const run = fixture(new Map(), '2026-12-29', '2026-12-27');
-  assert.equal(run(`overviewPhase('2026-12-27')`), 'maintenance');
-  assert.match(run(`recommendationList({}, null, getAnalyticsDays(), [])[0].title`), /Maintenance/);
+test('the bulk is active before its first completed log without scoring any Cut days', () => {
+  const run = fixture(new Map(), '2026-12-29', '2026-12-28');
+  assert.equal(run(`overviewPhase('2026-12-28')`), 'build');
   assert.equal(run(`overviewPhase('2026-12-23')`), 'cut');
-  assert.equal(run('getAnalyticsDays().at(-1).date'), '2026-12-27');
-  assert.equal(run(`overviewPhase('2026-12-30','2026-12-30','2026-12-31')`), 'maintenance');
-  assert.equal(run(`overviewPhase('2026-12-31','2026-12-31','2027-01-01')`), 'build');
-  assert.equal(run(`overviewPhase('2026-12-31','2027-01-12','2027-01-13')`), 'maintenance');
-  const january = fixture(new Map(), '2027-01-01', '2026-12-31');
-  assert.match(january(`recommendationList({}, null, getAnalyticsDays(), [])[0].title`), /Build/);
+  assert.equal(run(`phaseOn('2026-12-28')`), 'cut');
+  assert.match(run(`recommendationList({}, null, getAnalyticsDays(), [])[0].title`), /Build/);
+  const view = run('buildOverviewData(getAnalyticsDays(), buildState)');
+  assert.equal(view.preview, false);
+  assert.equal(view.adherence.total, 0);
+  assert.equal(view.range.length, 0);
+  assert.equal(view.recent.length, 0);
+  assert.equal(view.review.delta, 0);
+  assert.equal(view.review.target, run(`buildTargetOn('2026-12-29')`));
+  assert.equal(view.baseline, undefined);
+  assert.equal(run('BUILD_BASELINE_DATE'), '2026-12-31');
+  assert.equal(run(`overviewPhase('2026-12-31','2027-01-12','2027-01-13')`), 'build');
 });
 
-test('Dec 29–31 use maintenance with drinks and never inherit a saved Build surplus', () => {
+test('the original January plan starts December 29 with subsequent changes still dated', () => {
+  const first = {date:'2027-01-01', offset:75, low:0.1, high:0.2};
+  const next = {date:'2027-01-06', offset:100, low:0.1, high:0.3};
+  const store = new Map([['macros_dashboard_build_v1', JSON.stringify({plan:next, plans:[first,next]})]]);
+  const run = fixture(store);
+  assert.equal(run(`buildPlanOn('2026-12-29').offset`), 75);
+  assert.equal(run(`buildPlanOn('2027-01-05').offset`), 75);
+  assert.equal(run(`buildPlanOn('2027-01-06').offset`), 100);
+});
+
+test('the saved surplus applies from December 29 including scan day and across New Year', () => {
   const run = fixture();
   run(`buildState = withBuildPlan(buildState, BUILD_PLANS.lean_bulk, '2026-12-29');
-    const score = (date, delta) => dayCalorieScore({date, drinks:'1 whiskey', calories:buildMaintenanceOn(date) - 110 + delta});`);
+    const score = (date, delta) => dayCalorieScore({date, drinks:'1 whiskey', calories:buildMaintenanceOn(date) + 100 - 110 + delta});`);
   assert.equal(run(`phaseCalorieBand('2026-12-28')`), null);
-  for (const date of ['2026-12-29', '2026-12-30', '2026-12-31']) {
-    assert.equal(run(`score('${date}', 0).phase`), 'maintenance');
+  for (const date of ['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']) {
+    assert.equal(run(`score('${date}', 0).phase`), 'build');
     assert.equal(run(`score('${date}', 0).delta`), 0);
     assert.ok(run(`score('${date}', -100).hit && score('${date}', 100).hit`));
     assert.ok(run(`score('${date}', -101).below && score('${date}', 101).above`));
   }
-  assert.equal(run(`score('2027-01-01', 0).delta`), -100);
-  assert.equal(run(`buildWeeklyBlocks(getAnalyticsDays(), '2027-01-03').at(-1).days.length`), 3);
+  assert.equal(run(`buildWeeklyBlocks(getAnalyticsDays(), '2027-01-03').at(-1).days.length`), 6);
 });
 
 test('mixed rolling adherence excludes missing intake and respects the Cut cap', () => {
@@ -117,10 +131,10 @@ test('weight pace needs two Build weeks and at least four measurements in each',
     const date = addDaysToDate(BUILD_START, i);
     return [date, { weight: 150 + (i >= 7 ? 0.2 : 0) + creatineScaleAdjustmentForDate(date) }];
   }));`);
-  assert.equal(run(`buildWeightPace('2027-01-13', index)`), null);
-  near(run(`buildWeightPace('2027-01-14', index)`), .2);
+  assert.equal(run(`buildWeightPace('2027-01-10', index)`), null);
+  near(run(`buildWeightPace('2027-01-11', index)`), .2);
   run(`for (let n = 1; n <= 4; n++) delete index['2027-01-0' + n];`);
-  assert.equal(run(`buildWeightPace('2027-01-14', index)`), null);
+  assert.equal(run(`buildWeightPace('2027-01-11', index)`), null);
 });
 
 test('a New Year week budgets planned and already logged alcohol once and preserves manual entries', () => {
@@ -130,7 +144,7 @@ test('a New Year week budgets planned and already logged alcohol once and preser
   const plan = planWeek({
     today: '2027-01-01', foodGoal: 2100, maintenance: { mean: 2400 }, baselineSteps: 7000,
     days: [{ date: '2026-12-28', calories: 2100, drinkCalories: 150 },
-      { date: '2026-12-31', calories: 2250, drinkCalories: 150 },
+      { date: '2026-12-31', calories: 2350, drinkCalories: 150 },
       { date: '2027-01-01', calories: 1200, drinkCalories: 110 }],
     drafts: { '2027-01-01': { drinkCount: 2, drinkRate: 150 },
       '2027-01-02': { food: 2450, drinkCount: 2 }, '2027-01-03': { food: 2150 } },
@@ -138,7 +152,7 @@ test('a New Year week budgets planned and already logged alcohol once and preser
   });
   const [cut, , , scan, today, saturday, sunday] = plan.rows;
   assert.ok(cut.onTarget && !cut.band);
-  assert.equal(scan.band.phase, 'maintenance');
+  assert.equal(scan.band.phase, 'build');
   assert.equal(scan.deviation, 0);
   assert.ok(scan.onTarget);
   assert.equal(today.band.phase, 'build');

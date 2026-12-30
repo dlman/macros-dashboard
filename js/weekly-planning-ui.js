@@ -36,7 +36,7 @@ function currentPlanningModel() {
   const timeline = window.dashboardData?.bayesian?.tdeeTimeline || [];
   const recent = [...timeline].reverse().find(point => point.date <= cutoff && Number.isFinite(point.mean));
   const fallback = workingTDEEProfile(completed);
-  const usesWorkingTDEE = WeeklyPlanning.shift(WeeklyPlanning.weekStart(planningToday()), 6) >= MAINTENANCE_START;
+  const usesWorkingTDEE = WeeklyPlanning.shift(WeeklyPlanning.weekStart(planningToday()), 6) >= BUILD_START;
   const posterior = usesWorkingTDEE ? fallback.posterior : recent || fallback.posterior;
   const baseline = posterior?.avgSteps ?? recent?.avgSteps;
   return {
@@ -123,8 +123,7 @@ function updateWeekPlanResults(plan = currentWeekPlan()) {
   document.getElementById('weekPlanRange').textContent = `${formatShortDate(plan.start)} – ${formatShortDate(plan.end)} · This calendar week`;
   document.getElementById('weekPlanModel').textContent = `${plan.model.label}: ~${energyLabel(plan.model.mean)}/day${plan.model.date ? ` · through ${formatShortDate(plan.model.date)}` : ''} · ${plan.model.baselineSteps === null ? 'Step baseline unavailable' : `${plan.model.baselineSteps.toLocaleString()} baseline steps/day`}`;
   const notes = [
-    plan.rows.some(r => r.band?.phase === 'maintenance') ? 'Dec 29–31 use estimated maintenance. The Build offset starts Jan 1.' : '',
-    usesBands ? `Maintenance and Build targets include drinks within ±${energyLabel(BUILD_TOLERANCE)}. Suggested food adjusts for drinks until you edit it. Steps change estimated burn only.` : '',
+    usesBands ? `Build targets include drinks within ±${energyLabel(BUILD_TOLERANCE)}. Suggested food adjusts for drinks until you edit it. Steps change estimated burn only.` : '',
     `${plan.assumedStepDays} day${plan.assumedStepDays === 1 ? '' : 's'} use baseline steps. Walking adjustment: ~${energyLabel(KCAL_PER_STEP * 1000)} per 1,000 steps above/below baseline.`,
     'Food entries are full-day totals; today includes logged alcohol plus planned additional drinks.',
     'Drink calories are rough estimates; serving size and mixers can change the total.',
@@ -203,7 +202,7 @@ function renderSuccessfulWeeks() {
   const root = document.getElementById('successfulWeeksContent');
   if (!root) return;
   const expanded = new Set([...root.querySelectorAll('.successful-week[open]')].map(row => row.dataset.week));
-  const endDate = analyticsCutoffDate() < MAINTENANCE_START ? analyticsCutoffDate() : prevDay(MAINTENANCE_START);
+  const endDate = analyticsCutoffDate() < BUILD_START ? analyticsCutoffDate() : prevDay(BUILD_START);
   const result = WeeklyPlanning.successfulWeeks({ endDate, days: planningDays(endDate), lookbackWeeks: successfulWeeksLookback });
   const recent = result.recent;
   const range = week => `${formatShortDate(week.start)} - ${formatShortDate(week.end)}`;

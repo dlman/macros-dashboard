@@ -150,11 +150,12 @@ test('incomplete, disrupted, out-of-range and conflicting weeks all hold', () =>
     assert.equal(review(samples(0),plan,2400,reason).action,'Hold');
 });
 
-test('calendar review never fills missing January days with the cut, future logs or partial calories', () => {
+test('calendar review includes Dec 29–31 and excludes cut days, future logs and partial calories', () => {
   const weeks=run(`buildWeeklyBlocks(Array.from({length:50},(_,i)=>({date:addDaysToDate('2026-12-15',i),
     weight:145,calories:i===20?null:2450,drinks:'1 beer'})),'2027-01-17')`);
-  assert.equal(weeks.flatMap(w=>w.days).length,17);
-  assert.equal(weeks.flatMap(w=>w.logged).length,16);
+  assert.equal(weeks.flatMap(w=>w.days)[0].date,'2026-12-29');
+  assert.equal(weeks.flatMap(w=>w.days).length,20);
+  assert.equal(weeks.flatMap(w=>w.logged).length,19);
   assert.ok(weeks.at(-1).intake>2450);
   assert.equal(review(weeks,plan,2400).action,'Hold');
 });

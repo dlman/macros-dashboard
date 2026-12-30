@@ -9,7 +9,6 @@ const buildStat = (name, value, hint) => `<div class="build-stat"><span>${name}<
 function syncOverviewView() {
   const end = getRangeDays().at(-1)?.date;
   const phase = overviewChoice === 'auto' ? overviewPhase(end) : overviewChoice;
-  const maintaining = phase === 'maintenance';
   for (const id of ['cutSidebar', 'bodyFatMilestoneStrip', 'yearEndRunway', 'overviewSummarySection',
       'forecastStrip', 'cutInsightStrip', 'stickySummary']) buildEl(id).hidden = phase !== 'cut';
   buildEl('buildSidebar').hidden = phase === 'cut';
@@ -17,62 +16,16 @@ function syncOverviewView() {
   document.querySelectorAll('[data-overview]').forEach(button =>
     button.setAttribute('aria-pressed', String(button.dataset.overview === overviewChoice)));
   buildEl('overviewScope').textContent = {
-    maintenance: 'Maintenance · Dec 29–31, 2026',
-    build: end < BUILD_START ? 'Build preview · starts Jan 1, 2027' : 'Building · review through ' + buildDate(end),
-    cut: 'Cut history · ended Dec 29, 2026'
+    build: overviewPhase(end) === 'cut' ? 'Build preview · starts ' + buildDate(BUILD_START) : 'Bulk started ' + buildDate(BUILD_START),
+    cut: 'Cut history · through ' + buildDate(prevDay(BUILD_START))
   }[phase];
   renderTabChrome();
-  if (phase !== 'cut') {
-    buildEl('tabChromeSub').textContent = maintaining
-      ? 'The cut ended Dec 29. Maintenance runs through the Dec 31 DXA, followed by Build on Jan 1.'
-      : 'Track your pace, calorie target and changes since your baseline scan.';
+  if (phase === 'build') {
+    buildEl('tabChromeSub').textContent = 'Track your bulk from Dec 29. The Dec 31 DXA sets the body composition baseline.';
     const summary = buildEl('tabJumpRow').querySelector('[data-jump-target="#overviewSummarySection"]');
-    if (summary) {
-      summary.dataset.jumpTarget = maintaining ? '#buildSidebar' : '#buildOverview';
-      summary.textContent = maintaining ? 'Maintenance' : 'Build progress';
-    }
+    if (summary) { summary.dataset.jumpTarget = '#buildOverview'; summary.textContent = 'Build progress'; }
   }
   return phase;
-}
-
-function renderMaintenanceOverview(filteredDays) {
-  const today = localDateISO();
-  const completed = getAnalyticsDays();
-  const latest = completed.at(-1)?.date;
-  const end = getRangeDays().at(-1)?.date;
-  const current = end === latest && phaseOn(today) === 'maintenance';
-  const targetDate = current ? today : phaseOn(end) === 'maintenance' ? end : MAINTENANCE_START;
-  const target = buildMaintenanceOn(targetDate);
-  const logs = completed.filter(d => phaseOn(d.date) === 'maintenance' && d.calories > 0);
-  const score = calorieAdherence(logs);
-  const scan = DXA_SCANS.find(s => s.date === BUILD_BASELINE_DATE);
-  const plan = buildPlanOn(BUILD_START);
-  renderHeroWeightChart(filteredDays, current);
-  buildEl('heroTitle').textContent = 'Maintenance';
-  buildEl('heroSubtitle').textContent = 'The cut ended Dec 29. The plan is to eat at maintenance through the Dec 31 DXA and start Build on Jan 1.';
-  buildEl('buildSidebar').innerHTML = `
-    <article class="build-card maintenance-card">
-      <div class="build-head"><span class="eyebrow">Estimated maintenance</span><span class="build-tag">${formatShortDate(targetDate)}</span></div>
-      <h3>${target == null ? 'Estimate pending' : energyLabel(target) + '/day'}</h3>
-      <p>${target == null ? 'Waiting for more weigh-ins.' : `${energyValue(target - BUILD_TOLERANCE).toLocaleString()}–${energyLabel(target + BUILD_TOLERANCE)} including drinks. No planned deficit or surplus.`}</p>
-      <div class="build-pair">
-        ${buildStat('Average intake', logs.length ? energyLabel(avgEffectiveCalories(logs)) : '—', 'Maintenance days only')}
-        ${buildStat('In range', score.total ? `${score.count}/${score.total} days` : 'Pending', 'Completed logs only')}
-      </div>
-      <p>${logs.length ? `Maintenance logs through ${formatShortDate(logs.at(-1).date)}.`
-        : latest ? `Food logs complete through ${formatShortDate(latest)}. Waiting for the first maintenance log.` : 'Waiting for completed logs.'}</p>
-    </article>
-    <article class="build-card">
-      <div class="build-head"><span class="eyebrow">DXA baseline</span><span class="build-tag">${scan ? 'Recorded' : today > BUILD_BASELINE_DATE ? 'Report pending' : 'Scheduled'}</span></div>
-      <h3>${buildDate(BUILD_BASELINE_DATE)}</h3>
-      <p>${scan ? `${scan.bodyFatPct.toFixed(1)}% body fat · ${weightLabel(scan.leanMass)} lean mass`
-        : 'Enter the report under Plan &amp; check-ins to set the baseline for Build.'}</p>
-    </article>
-    <article class="build-card">
-      <div class="build-head"><span class="eyebrow">Build plan</span><span class="build-tag">${buildDate(BUILD_START)}</span></div>
-      <h3>${buildBalance(plan.offset)}/day</h3>
-      <p>${plan.offset ? 'Planned surplus above estimated maintenance.' : 'The saved plan stays at estimated maintenance.'} Applies from Jan 1.</p>
-    </article>`;
 }
 
 function gainModelNote(anchor, history) {
@@ -97,7 +50,9 @@ function buildCasesNote(water) {
 
 function renderBuildOverview(filteredDays) {
   const data = buildOverviewData(getRangeDays(), buildState);
-  renderHeroWeightChart(filteredDays);
+  const showScanWindow = data && !data.preview && data.end === getAnalyticsDays().at(-1)?.date &&
+    localDateISO() <= BUILD_BASELINE_DATE;
+  renderHeroWeightChart(filteredDays, showScanWindow);
   if (!data) {
     buildEl('heroTitle').textContent = 'Waiting for logs';
     buildEl('heroSubtitle').textContent = '';
@@ -115,13 +70,15 @@ function renderBuildOverview(filteredDays) {
   const fmtAverage = (value, unit) => value == null ? '—' : `${value.toFixed(1)}${unit}`;
   const tdeeRange = Number.isFinite(profile.rangeLow) && Number.isFinite(profile.rangeHigh)
     ? `${energyValue(profile.rangeLow).toLocaleString()}–${energyLabel(profile.rangeHigh)}` : 'Range unavailable';
-  buildEl('heroTitle').textContent = 'Weight & training';
+  buildEl('heroTitle').textContent = preview ? 'Build preview' : 'Bulk · weight & training';
   buildEl('heroSubtitle').textContent = `Target gain of ${paceLabel}. ${preview
-    ? 'The build review begins with January logs.' : 'The weekly review uses all completed days, independent of chart filters.'}`;
+    ? 'The bulk starts Dec 29, 2026.' : showScanWindow && !baseline
+    ? 'The bulk started Dec 29. The Dec 31 DXA will set your baseline for body composition.'
+    : 'The weekly review uses completed Build days, independent of chart filters.'}`;
   buildEl('buildSidebar').innerHTML = `
     <article class="build-card build-review">
       <div class="build-head"><span class="eyebrow">Weekly calorie review</span><span class="build-tag">${confidence} confidence</span></div>
-      <h3>${action}${delta ? ' ' + buildBalance(delta) + '/day' : ''}</h3>
+      <h3>${!preview && data.end < BUILD_START ? 'Bulk active' : action}${delta ? ' ' + buildBalance(delta) + '/day' : ''}</h3>
       <p>${reason}${delta ? ` Try ${energyLabel(target + delta)}/day. Your saved target stays unchanged.` : ''}</p>
       <div class="build-pair">${buildStat('14-day pace', fmtPace(pace14), 'Latest two weeks')}
         ${buildStat('28-day pace', fmtPace(pace28), 'First vs last week')}</div>
@@ -130,8 +87,8 @@ function renderBuildOverview(filteredDays) {
       <div class="build-head"><span class="eyebrow">Daily target · food + drinks</span><span class="build-tag">${buildBalance(plan.offset)}</span></div>
       <h3>${energyLabel(target)}</h3>
       <p>${energyValue(target - BUILD_TOLERANCE).toLocaleString()}–${energyLabel(target + BUILD_TOLERANCE)} per day including alcohol</p>
-      <div class="build-pair">${buildStat('In range', adherence.total ? `${adherence.count}/${adherence.total} days` : '—', preview ? 'Preview at planned intake' : 'Dated targets · last 7 days')}
-        ${buildStat('Actual intake', recent.length ? energyLabel(avgEffectiveCalories(recent)) : '—', '7-day average')}</div>
+      <div class="build-pair">${buildStat('In range', adherence.total ? `${adherence.count}/${adherence.total} days` : '—', preview ? 'Preview at planned intake' : 'Completed Build days')}
+        ${buildStat('Actual intake', recent.length ? energyLabel(avgEffectiveCalories(recent)) : '—', recent.length < 7 ? 'Completed logs only' : '7-day average')}</div>
     </article>
     <article class="build-card">
       <span class="eyebrow">${profile.source.startsWith('bayesian') ? 'Bayesian maintenance' : 'Estimated maintenance'}</span>
@@ -148,7 +105,7 @@ function renderBuildOverview(filteredDays) {
   const anchor = composition && bodyCompAnchorForDate(composition.anchorDate);
   buildEl('buildOverview').innerHTML = `
     <section class="build-card">
-      <div class="build-head"><h3>Muscle-building progress</h3><span class="build-tag">${baseline ? 'Baseline · ' + buildDate(baseline.date) : 'Baseline pending'}</span></div>
+      <div class="build-head"><h3>Muscle-building progress</h3><span class="build-tag">${baseline ? 'Baseline · ' + buildDate(baseline.date) : localDateISO() <= BUILD_BASELINE_DATE ? 'DXA scheduled · ' + buildDate(BUILD_BASELINE_DATE) : 'Baseline pending'}</span></div>
       <p>${baseline ? `Starting DXA · ${weightLabel(baseline.leanMass)} lean at ${baseline.bodyFatPct.toFixed(1)}% body fat.`
         : 'Add the December 31 DXA or your first later scan in Plan & check-ins. Earlier scans inform estimates only.'}</p>
       <div class="build-four">
@@ -233,9 +190,7 @@ function bindBuildControls() {
     if (!save(BUILD_STORAGE, next)) return;
     buildState = next;
     feedback(`Plan saved from ${buildDate(next.plans.at(-1).date)}. Earlier scores are unchanged.`);
-    if (overviewChoice === 'maintenance' || (overviewChoice === 'auto' && phaseOn(localDateISO()) === 'maintenance')) {
-      refreshDashboard();
-    } else choose('build');
+    choose('build');
   });
 
   function bindRecordForm(form, history, scans) {

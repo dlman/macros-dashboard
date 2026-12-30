@@ -1347,7 +1347,7 @@ function setMonthLines(chart, months, visible, metric, target, label) {
     label: m.label,
     data: months[m.key].map(day => ({
       x: Number(day.date.slice(8)), y: metric === 'calories'
-        ? energyValue(day.date >= MAINTENANCE_START ? effectiveCalories(day) : day.calories) : day[metric], date: day.date
+        ? energyValue(day.date >= BUILD_START ? effectiveCalories(day) : day.calories) : day[metric], date: day.date
     })),
     borderColor: m.color, backgroundColor: m.bg, tension: 0.25, pointRadius: 3, pointHoverRadius: 6, borderWidth: 2, spanGaps: 1
   }));
@@ -1365,7 +1365,7 @@ function setMonthLines(chart, months, visible, metric, target, label) {
           return { x, y: value == null ? null : energyValue(value) };
         });
         datasets.push({ label: `${line.label} · ${PHASE_LABELS[phase]} target`, data: points,
-          borderColor: phase === 'maintenance' ? HERO_PHASES.maintenance.color : line.borderColor,
+          borderColor: phase === 'build' ? HERO_PHASES.build.color : line.borderColor,
           borderDash: [6, 4], pointRadius: points.length === 1 ? 3 : 0, borderWidth: 1.5 });
       }
     }
@@ -1391,10 +1391,10 @@ function updateCaloriesChart(months) {
   });
   const summary = document.getElementById('calSummary');
   const selected = ACTIVE_MONTHS.filter(m => view.visible.includes(m.key));
-  const hasBands = selected.some(m => months[m.key].some(d => d.date >= MAINTENANCE_START));
+  const hasBands = selected.some(m => months[m.key].some(d => d.date >= BUILD_START));
   summary.innerHTML = selected.map(m => {
     const days = months[m.key];
-    const average = buildMean(days.map(d => d.date >= MAINTENANCE_START ? effectiveCalories(d) : d.calories));
+    const average = buildMean(days.map(d => d.date >= BUILD_START ? effectiveCalories(d) : d.calories));
     return `<span style="--month-color:${m.color}">${m.longLabel} · ${energyLabel(average)}/day</span>`;
   }).join('') + (hasBands
     ? '<span class="cal-target">Dashed lines show phase targets. Drinks count from Dec 29, 2026.</span>'
@@ -1568,8 +1568,7 @@ function updateLiftRestChart(days) {
 
 function updateAdherenceChart(days) {
   document.getElementById('adherenceBasis').textContent = [
-    days.some(d => d.date < MAINTENANCE_START) && `Cut days count at or below ${energyLabel(goals.calories)} from food.`,
-    days.some(d => phaseOn(d.date) === 'maintenance') && `Dec 29–31 count within ±${energyLabel(BUILD_TOLERANCE)} of maintenance including drinks.`,
+    days.some(d => d.date < BUILD_START) && `Cut days count at or below ${energyLabel(goals.calories)} from food.`,
     days.some(d => d.date >= BUILD_START) && `Build days count within ±${energyLabel(BUILD_TOLERANCE)} of that day's target, including drinks.`
   ].filter(Boolean).join(' ');
   const chart = allCharts.adherenceChart;
@@ -1995,8 +1994,7 @@ function refreshDashboard() {
     attachChartZoomHandlers();
     if (activeTab === 'overview') {
       const phase = syncOverviewView();
-      if (phase === 'maintenance') renderMaintenanceOverview(filteredDays);
-      else if (phase === 'build') renderBuildOverview(filteredDays);
+      if (phase === 'build') renderBuildOverview(filteredDays);
       else renderExecutiveSummary();
       if (open('weeklyReportShell')) renderWeeklyReport();
     } else if (activeTab === 'progress') {

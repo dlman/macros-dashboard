@@ -20,6 +20,8 @@ function readBuildState() {
   const plans = Array.isArray(saved?.plans) ? saved.plans.filter(p => validBuildPlan(p) &&
     typeof p.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.date >= BUILD_START)
     .sort((a,b) => a.date.localeCompare(b.date)) : [];
+  // Move the original Jan 1 plan with the start date, preserving later revisions.
+  if (plans[0]?.date === '2027-01-01') plans[0] = { ...plans[0], date: BUILD_START };
   return {
     plan, plans: plans.length ? plans : [{ ...plan, date: BUILD_START }],
     checks: Array.isArray(saved?.checks) ? saved.checks.filter(item =>
@@ -41,12 +43,12 @@ function withBuildPlan(state, plan, today = localDateISO()) {
 }
 
 // The live estimate pools recent and historical data. The rolling timeline
-// alone cannot recover it later. Keep each maintenance and Build estimate,
+// alone cannot recover it later. Keep the estimate seen on each Build day,
 // and use only earlier logs to reconstruct dates the browser never saw.
 const BUILD_MAINTENANCE_STORAGE = 'macros_dashboard_build_maintenance_v1';
 const maintenanceByDay = new Map();
 function rememberBuildMaintenance(today = localDateISO()) {
-  if (today < MAINTENANCE_START) return;
+  if (today < BUILD_START) return;
   try {
     const saved = JSON.parse(localStorage.getItem(BUILD_MAINTENANCE_STORAGE) || '{}');
     for (const [date, value] of Object.entries(saved)) {
@@ -79,7 +81,7 @@ function buildTargetOn(date) {
 function phaseCalorieBand(date) {
   const phase = phaseOn(date);
   if (phase === 'cut') return null;
-  const target = phase === 'maintenance' ? buildMaintenanceOn(date) : buildTargetOn(date);
+  const target = buildTargetOn(date);
   return { phase, target, tolerance: BUILD_TOLERANCE };
 }
 
@@ -205,7 +207,7 @@ function buildOverviewData(selected, state) {
   const end = selected.at(-1)?.date;
   if (!end) return null;
   const history = planningHistory(selected);
-  const preview = end < BUILD_START;
+  const preview = overviewPhase(end) === 'cut';
   const start = preview ? history[0]?.date : BUILD_START;
   const weeks = buildWeeklyBlocks(history, end, start);
   const profile = workingTDEEProfile(history);
@@ -225,6 +227,9 @@ function buildOverviewData(selected, state) {
     preview, guard, stale: daysBetweenDates(end, analyticsCutoffDate()) > 2 || end !== getAnalyticsDays().at(-1)?.date,
     waist: buildCheckDelta(state.checks, end, 'waist'), lift: buildCheckDelta(state.checks, end, 'lift')
   });
+  if (!preview && end < BUILD_START) {
+    review.reason = `Food logs are complete through ${formatShortDate(end)}. Build averages start with the first completed day of your bulk.`;
+  }
   const recent = weeks.at(-1).logged;
   const adherence = preview ? { count: recent.filter(day => Math.abs(effectiveCalories(day) - review.target) <= BUILD_TOLERANCE).length,
     total: recent.length } : calorieAdherence(recent);

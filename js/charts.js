@@ -326,8 +326,7 @@ const rangeHighlightPlugin = {
 
 const HERO_PHASES = {
   cut: { label: 'Cut', color: '#4ba3ff' },
-  maintenance: { label: 'Maintenance', shortLabel: 'Maint.', color: '#bd9bff', boundary: 'Dec 29' },
-  build: { label: 'Maingain / lean bulk', shortLabel: 'Maingain', color: '#ff955e', boundary: 'Jan 1' }
+  build: { label: 'Bulk', color: '#ff955e', boundary: 'Dec 29' }
 };
 
 function heroPhase(date) {
@@ -343,6 +342,10 @@ function heroPhaseBands(dates) {
     if (previous?.label === phase.label) previous.last = index;
     else bands.push({ first: index, last: index, year: date.slice(0, 4), ...phase });
   });
+  for (const band of bands) {
+    const lastYear = dates[band.last].slice(0, 4);
+    if (lastYear !== band.year) band.year += '–' + lastYear.slice(2);
+  }
   return bands;
 }
 
@@ -359,7 +362,7 @@ const heroPhasePlugin = {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     let priorWidth = 0;
-    for (const { first, last, year, label, shortLabel, color, boundary } of bands) {
+    for (const { first, last, year, label, color, boundary } of bands) {
       const start = first === 0 ? left : Math.max(left, edge(first));
       const end = last === data.labels.length - 1 ? right : Math.min(right, edge(last + 1));
       const width = end - start;
@@ -373,9 +376,7 @@ const heroPhasePlugin = {
       ctx.beginPath();
       ctx.roundRect(start, top - 28, width, 28, [start === left ? 6 : 0, end === right ? 6 : 0, 0, 0]);
       ctx.fill();
-      const names = [`${year} · ${label}`];
-      if (shortLabel) names.push(`${year} · ${shortLabel}`);
-      names.push(label, shortLabel || label);
+      const names = [`${year} · ${label}`, label];
       const title = names.find(name => ctx.measureText(name).width + 12 <= width);
       ctx.fillStyle = '#0f172a';
       if (title) ctx.fillText(title, start + width / 2, top - 14);
@@ -625,7 +626,7 @@ function renderStatCards() {
       const delta = vals[i] - vals[i-1];
       if (Math.abs(delta) < 1) { arrows[i] = '<span class="trend-arrow trend-neutral">→</span>'; continue; }
       const up = delta > 0;
-      if (m.goodDir === 'down' && filtered[ACTIVE_MONTHS[i].key].at(-1).date >= MAINTENANCE_START) {
+      if (m.goodDir === 'down' && filtered[ACTIVE_MONTHS[i].key].at(-1).date >= BUILD_START) {
         arrows[i] = `<span class="trend-arrow trend-neutral">${up ? '▲' : '▼'}</span>`;
         continue;
       }
@@ -751,7 +752,7 @@ function renderHighlights() {
     badges.innerHTML = '<div class="badge">No data in the selected range.</div>';
     return;
   }
-  const usesBands = filteredDays.at(-1).date >= MAINTENANCE_START;
+  const usesBands = filteredDays.at(-1).date >= BUILD_START;
   const score = calorieAdherence(filteredDays);
   const wDays = filteredDays.filter(d => d.weight);
   const change = wDays.length > 1 ? wDays.at(-1).weight - wDays[0].weight : null;
@@ -833,7 +834,7 @@ function renderWeeklyReport() {
     `Latest ${denom} logged day${denom === 1 ? '' : 's'}`;
   document.getElementById('weeklyReportText').textContent = r.text;
   const pills = document.getElementById('weeklyReportPills');
-  const includesBands = r.lastDays.some(day => day.date >= MAINTENANCE_START);
+  const includesBands = r.lastDays.some(day => day.date >= BUILD_START);
   const score = r.currentSummary?.calorieScore;
   pills.innerHTML = `
     ${includesBands
@@ -925,7 +926,7 @@ function renderHeroWeightChart(filteredDays, showScanWindow = false) {
     chartDates.push(...dateKeysBetween(nextDayStr(chartDates.at(-1)), BUILD_BASELINE_DATE));
   }
   document.getElementById('phaseTimeline').hidden = !showScanWindow &&
-    !chartDates.some(date => phaseOn(date) === 'maintenance');
+    !chartDates.some(date => date === BUILD_START || date === BUILD_BASELINE_DATE);
   const weightByDate = Object.fromEntries(weightDays.map(d => [d.date, d]));
   const rollingByDate = Object.fromEntries(
     rollingAvg(weightDays.map(d => d.weight), 7).map((v, i) => [weightDays[i].date, v == null ? null : weightValue(v)])
@@ -1221,7 +1222,7 @@ function renderForecastStrip(filteredDays, filteredSleep) {
 
   const runwayEl = document.getElementById('yearEndRunway');
   if (runwayEl) {
-    const deadline = localDateISO() >= MAINTENANCE_START && goals.deadline === DEFAULT_BODY_FAT_DEADLINE
+    const deadline = localDateISO() >= BUILD_START && goals.deadline === DEFAULT_BODY_FAT_DEADLINE
       ? null : goals.deadline;
     const runway = deadline ? yearEndBodyFatRunway(getAnalyticsDays(allDays), WORKING_BODY_FAT_PCT, deadline) : null;
     runwayEl.hidden = !runway;
@@ -3702,20 +3703,15 @@ function renderDrinkLegend(legend) {
 const BUILD_SHADES = ['#357ad1', '#6bb7ea', '#1fa77c', '#edaa44', '#df6446'];
 
 function phaseHeatmapReading(day, metric, date) {
-  if (date < MAINTENANCE_START || !['calories', 'weight'].includes(metric)) return null;
-  const maintaining = phaseOn(date) === 'maintenance';
-  const label = maintaining ? `Maintenance${date === BUILD_BASELINE_DATE ? ' · DXA' : ''}` : 'Build';
-  if (!day) return maintaining ? { value: null, text: `${label} · No completed log` } : null;
+  if (date < BUILD_START || !['calories', 'weight'].includes(metric)) return null;
+  const label = date === BUILD_BASELINE_DATE ? 'Build · DXA' : date === BUILD_START ? 'Build starts' : 'Build';
+  if (!day) return date <= BUILD_BASELINE_DATE ? { value: null, text: `${label} · No completed log` } : null;
   const calories = metric === 'calories';
-  if (maintaining && !calories) {
-    return { value: day.weight ?? null, color: day.weight ? HERO_PHASES.maintenance.color : null,
-      text: `${label} · ${day.weight ? weightLabel(day.weight) : 'No weigh-in'} · No pace score` };
-  }
   const plan = buildPlanOn(date);
   const score = calories ? dayCalorieScore(day) : null;
   const value = calories ? score?.delta : buildWeightPace(day.date);
-  if (value == null) return { value: null, text: calories ? 'Intake or target unavailable'
-    : 'Weekly pace needs a weigh-in today and four readings in each of two full build weeks' };
+  if (value == null) return { value: null, text: `${label} · ${calories ? 'Intake or target unavailable'
+    : 'Weekly pace needs a weigh-in today and four readings in each of two full Build weeks'}` };
   const low = calories ? -BUILD_TOLERANCE : plan.low;
   const high = calories ? BUILD_TOLERANCE : plan.high;
   const step = calories ? 150 : 0.2;
@@ -3740,11 +3736,11 @@ function renderHeatmap() {
   const view = heatmapYearView(heatmapMonths, heatmapYear, rangeStart, rangeEnd);
   renderHeatmapYears(view);
   if (!view.year) return;
-  const buildYear = view.year >= BUILD_START.slice(0, 4);
+  const hasCut = view.months.some(m => m.key + '-01' < BUILD_START);
+  const hasBuild = view.months.some(m => m.key >= monthKey(BUILD_START));
   const isCalendarDateInRange = dateStr => view.outsideRange || (dateStr >= rangeStart && dateStr <= rangeEnd);
-  const hasMaintenance = view.months.some(m => m.key === monthKey(MAINTENANCE_START));
-  const cutDays = heatmapMetric === 'calories' && !buildYear
-    ? allDays.filter(d => d.date.startsWith(view.year) && d.date < MAINTENANCE_START) : [];
+  const cutDays = heatmapMetric === 'calories' && hasCut
+    ? allDays.filter(d => d.date.startsWith(view.year) && d.date < BUILD_START) : [];
   const selectedCutDays = cutDays.filter(d => isCalendarDateInRange(d.date));
   const heatmapMaintenance = cutDays.length
     ? historicalTDEEProfile(selectedCutDays.length ? selectedCutDays : cutDays).maintenance : null;
@@ -3820,7 +3816,7 @@ function renderHeatmap() {
 
       const cell = document.createElement('div');
       cell.className = 'heatmap-cell'
-        + (reading && phaseOn(date) === 'maintenance' ? ' maintenance-day' : '')
+        + (reading && date <= BUILD_BASELINE_DATE ? ' bulk-opening' : '')
         + (val == null && !drinks ? ' empty' : '')
         + (inRange ? '' : ' out-of-range')
         + (inferredVacation ? ' vacation-gap' : '');
@@ -3889,20 +3885,11 @@ function renderHeatmap() {
   }
   const phaseMetric = ['calories', 'weight'].includes(heatmapMetric);
   const key = color => `<i class="heatmap-legend-cell" style="background:${color}"></i>`;
-  if (phaseMetric && buildYear) {
-    legend.innerHTML = `<div class="phase-keys">
-      <div><strong>Build</strong> Below ${BUILD_SHADES.slice(0,2).map(key).join('')} ${key(BUILD_SHADES[2])} In range ${BUILD_SHADES.slice(3).map(key).join('')} Above</div>
-      <span>${heatmapMetric === 'calories' ? `Build includes drinks and uses ±${energyLabel(BUILD_TOLERANCE)} around each day's target.`
-        : 'Build compares two 7-day averages after adjusting for creatine water. Blank days lack enough readings.'}</span></div>`;
-    return;
-  }
-  const maintenanceLegend = phaseMetric && hasMaintenance
-    ? `<div>${key(HERO_PHASES.maintenance.color)} <strong>Maintenance · Dec 29–31</strong> DXA Dec 31</div>
-       <span>${heatmapMetric === 'calories'
-         ? `Outlined days include drinks. Blue is below maintenance, green is within ±${energyLabel(BUILD_TOLERANCE)} and orange or red is above.`
-         : 'Violet shows maintenance weigh-ins without a gain or loss score.'}</span>` : '';
-  legend.innerHTML = `<div class="phase-keys"><div>${phaseMetric ? '<strong>Cut</strong>' : ''}
-    Less favorable ${heatmapStops.map(key).join('')} More favorable</div>${maintenanceLegend}</div>`;
+  const cutKey = `<div>${phaseMetric ? '<strong>Cut</strong>' : ''} Less favorable ${heatmapStops.map(key).join('')} More favorable</div>`;
+  const buildKey = `<div><strong>Build${hasCut ? ' · from Dec 29' : ''}</strong> Below ${BUILD_SHADES.slice(0,2).map(key).join('')} ${key(BUILD_SHADES[2])} In range ${BUILD_SHADES.slice(3).map(key).join('')} Above</div>
+    <span>${heatmapMetric === 'calories' ? `Build includes drinks and uses ±${energyLabel(BUILD_TOLERANCE)} around each day's target.`
+      : 'Build compares two 7-day averages after adjusting for creatine water. Blank days lack enough readings.'}</span>`;
+  legend.innerHTML = `<div class="phase-keys">${!phaseMetric || hasCut ? cutKey : ''}${phaseMetric && hasBuild ? buildKey : ''}</div>`;
 }
 
 document.querySelectorAll('#heatmapTabs .mtab').forEach(btn => {

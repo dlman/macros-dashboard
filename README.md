@@ -19,9 +19,9 @@ Open `index.html` in a browser.
 
 ## Build overview
 
-The cut ended on December 29, 2026. December 29–31 are maintenance days, with a DXA scheduled for December 31. Build starts January 1, 2027. The violet band on the hero chart marks maintenance. The chart can show the scheduled dates before the next sync without adding weigh-ins or counting partial days.
+The bulk begins December 29, 2026. The chart changes directly from blue (Cut) to orange (Build) on that date, with no change at New Year. The December 31 DXA is a separate baseline for body composition. The chart can show the scheduled dates before the next sync without adding weigh-ins or counting partial days.
 
-Auto follows the local calendar when the selected range includes the latest log. Historical ranges use the phase on their last date. Choose Cut, Maintenance or Build to review a phase manually. The Build review uses completed days through the range cutoff and excludes pre-2027 days once Build starts.
+Auto follows the local calendar when the selected range includes the latest log. Historical ranges use the phase on their last date. Choose Cut or Build to review a phase manually. The Build review counts only completed logs from December 29 onward. Until the first is available, earlier history informs the maintenance estimate but does not count toward Build adherence.
 
 Use **Plan & check-ins** to edit the surplus and gain range, record waist and a reference lift at consistent reps, and enter completed DXA reports from December 31, 2026 onward. The first such scan anchors progress. Enter the report’s total mass, body fat percentage and lean mass excluding bone. The model derives bone mass as the remainder. Entries live in this browser’s local storage and won’t sync across devices. Keep the original reports.
 
@@ -33,11 +33,11 @@ The weekly review is advisory. It compares first and last weekly means across 28
 
 **Progress → Daily Heatmap** shows one calendar year at a time. It opens on the year at the end of your selected range. Year buttons appear automatically once completed logs span multiple years. Switching years keeps your metric and the dashboard date range. If the selected year falls entirely outside that range, the heatmap shows its logged months at full brightness.
 
-Through December 28 the calorie score uses the Cut food cap. The Cut heatmap shows effective intake against maintenance. December 29–31 use estimated maintenance with no surplus. From January 1 the saved Build offset applies. Both maintenance and Build score food plus estimated alcohol within ±100 kcal of the applicable target. The weekly planner reduces suggested food when you add drinks and preserves manual food entries. Steps affect estimated burn independently.
+Through December 28 the calorie score uses the Cut food cap. The Cut heatmap shows effective intake against maintenance. Starting December 29, the saved Build offset applies. Build scores food plus estimated alcohol within ±100 kcal of the daily target. The weekly planner reduces suggested food when you add drinks and preserves manual food entries. Steps affect estimated burn independently.
 
-Maintenance weigh-ins are shown without a pace score. The Build weight heatmap compares two consecutive seven-day averages against your chosen pace, adjusting for creatine water. It needs a weigh-in on the selected day and at least four in each week.
+The Build weight heatmap compares two consecutive seven-day averages against your chosen pace, adjusting for creatine water. It needs a weigh-in on the selected day and at least four in each week.
 
-Build plan changes take effect on the day you save them or January 1, 2027, whichever is later. Starting December 29 this browser remembers each day's maintenance estimate when you open the dashboard. For days without a saved estimate, the dashboard reconstructs it from earlier completed logs. Later corrections to those logs can change reconstructed targets. The overview picker only changes the preview.
+The original January 1 plan takes effect on December 29, 2026. Subsequent edits take effect on the day you save them. Starting December 29 this browser remembers each day's maintenance estimate when you open the dashboard. For days without a saved estimate, the dashboard reconstructs it from earlier completed logs. Later corrections to those logs can change reconstructed targets. The overview picker only changes the preview.
 
 ## Forecast accuracy
 
